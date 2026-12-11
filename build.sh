@@ -1,85 +1,52 @@
-#!/bin/bash
-# FRANK Quest - Build script (ScummVM port for RP2350)
+#!/usr/bin/env bash
+#
+# FRANK Quest - ScummVM adventure games for RP2350
 #
 # Copyright (c) 2026 Mikhail Matveev <xtreme@rh1.tech>
 # https://github.com/rh1tech/frank-quest
-#
-# Derived from Cabal (https://github.com/project-cabal/cabal).
 # SPDX-License-Identifier: GPL-2.0-or-later
 #
-# Usage: ./build.sh [BOARD] [CPU_MHZ] [PSRAM_MHZ] [FLASH_MHZ] [usb-hid] [clean]
-# Defaults: M2 504 133 66
-
-set -e
-
-USB_HID="0"
-CLEAN=""
-
-# Strip special (non-positional) flags so they don't pollute the positional
-# slots for BOARD/CPU/PSRAM/FLASH.
-POS=()
-for arg in "$@"; do
-    case "$arg" in
-        clean) CLEAN="clean" ;;
-        usb-hid|usbhid) USB_HID="1" ;;
-        *) POS+=("$arg") ;;
-    esac
+# build.sh - build the firmware (frank-sdk) for one board (frank-carma's).
+#   ./build.sh [BOARD] [hid] [cmake options...]
+#   BOARD: M1 M2 NA NB FZ FN Z0 PC TW AF OL (default M2)
+#   default: the bench build, the USB CDC console on the native USB (~BOOT~,
+#            keys and screenshots over the console; no USB input where the
+#            native port is the only host, PS/2 works)
+#   hid:     the release build, USB is the keyboard/mouse/gamepad host
+#   e.g. ./build.sh M2 hid -DFRANK_VIDEO_OUT=vga
+#        ./build.sh M2 hid -DFRANK_VIDEO_OUT=composite
+#        ./build.sh M2 -DFQ_OVERCLOCK=OFF       (378 MHz)
+# Output: build/<board>[-hid][-<option values>]/<board>_frank-quest_<output>_<MHz>.uf2
+# FRANK_SDK=<dir> builds against another frank-sdk checkout than ./frank-sdk.
+# CLEAN=1 starts the build directory over.
+set -euo pipefail
+cd "$(dirname "$0")"
+[ -d "${PICO_SDK_PATH:-}" ] || PICO_SDK_PATH="$HOME/pico/pico-sdk"
+export PICO_SDK_PATH
+BOARD=M2
+case "${1:-}" in [A-Za-z][A-Za-z0-9]) BOARD=$(echo "$1" | tr a-z A-Z); shift ;; esac
+HID=0
+if [ "${1:-}" = hid ]; then HID=1; shift; fi
+b=$(echo "$BOARD" | tr A-Z a-z)
+DIR=build/$b
+[ $HID = 1 ] && DIR=$DIR-hid
+for a in "$@"; do
+    case "$a" in -D*=*) v=${a#*=}; DIR=$DIR-$(echo "$v" | tr A-Z a-z) ;; esac
 done
-
-BOARD="${POS[0]:-M2}"
-CPU="${POS[1]:-504}"
-PSRAM="${POS[2]:-133}"
-FLASH="${POS[3]:-66}"
-
-# Validate board variant
-if [[ "$BOARD" != "M1" && "$BOARD" != "M2" ]]; then
-    echo "Invalid board variant: $BOARD"
-    echo "Usage: $0 [M1|M2] [CPU_MHZ] [PSRAM_MHZ] [FLASH_MHZ] [usb-hid] [clean]"
-    echo "  CPU_MHZ:   252, 378, 504  (default: 504)"
-    echo "  PSRAM_MHZ: 84, 100, 133, 166  (default: 133)"
-    echo "  FLASH_MHZ: flash QMI cap in MHz  (default: 66)"
-    echo "  usb-hid:   Enable USB keyboard/mouse (disables USB serial, uses UART)"
-    exit 1
-fi
-
-echo "Building FRANK Quest:"
-echo "  Board: $BOARD"
-echo "  CPU:   $CPU MHz"
-echo "  PSRAM: $PSRAM MHz"
-echo "  Flash: $FLASH MHz"
-if [[ "$USB_HID" == "1" ]]; then
-    echo "  Input: USB HID keyboard/mouse (UART console)"
-else
-    echo "  Input: PS/2 keyboard/mouse (USB serial console)"
-fi
-echo "  Audio: I2S"
-echo ""
-
-# Clean if requested
-if [[ "$CLEAN" == "clean" ]]; then
-    echo "Cleaning build directory..."
-    rm -rf ./build
-fi
-
-# Create build directory
+CONSOLE=()
+[ $HID = 0 ] && CONSOLE=(-DFRANK_CONSOLE=usb)
+[ -n "${CLEAN:-}" ] && rm -rf "$DIR"
 mkdir -p build
-cd build
-
-# Configure with CMake
-cmake -DPICO_PLATFORM=rp2350 \
-      -DBOARD_VARIANT="$BOARD" \
-      -DCPU_SPEED="$CPU" \
-      -DPSRAM_SPEED="$PSRAM" \
-      -DFLASH_SPEED="$FLASH" \
-      -DUSB_HID_ENABLED="$USB_HID" \
-      ..
-
-# Build
-make -j$(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4)
-
-echo ""
-echo "Build complete!"
-echo "  Firmware: build/frank-quest.uf2"
-if [[ -f frank-quest.uf2 ]]; then
-    echo "  Size: $(ls -lh frank-quest.uf2 | awk '{print $5}')"
+[ -f $DIR/build.ninja ] || \
+    cmake -S . -B $DIR -G Ninja -DCMAKE_BUILD_TYPE=Release -DFRANK_BOARD=$BOARD \
+        ${FRANK_SDK:+-DFRANK_SDK=$FRANK_SDK} ${CONSOLE[@]+"${CONSOLE[@]}"} "$@" > $DIR.cmake.log 2>&1 || \
+    { cat $DIR.cmake.log; exit 1; }
+if ! cmake --build $DIR ${TARGET:+--target $TARGET} > $DIR/build.log 2>&1; then
+    grep -E "error|FAILED|overflow|undefined" $DIR/build.log | grep -v "^/opt\|^/Applications" | head -40
+    echo "build failed: $DIR/build.log" >&2; exit 1
 fi
+grep -E "RAM:|SCRATCH|FLASH:|PSRAM:" $DIR/build.log | tail -6 || true
+elf=$DIR/$(grep -o "${b}_frank-quest_[a-z0-9]*_[0-9]*\.elf" $DIR/build.ninja | head -1)
+test -f "$elf"
+arm-none-eabi-size "$elf" | tail -1 | \
+    awk -v e="${elf%.elf}.uf2" '{printf "%s: text %d  data %d  bss %d\n", e, $1, $2, $3}'

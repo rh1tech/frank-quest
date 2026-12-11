@@ -2,7 +2,7 @@
 
 Official page: **[frank.rh1.tech](https://frank.rh1.tech/)** — hub for all FRANK boards and firmware.
 
-A ScummVM adventure-game engine running on the Raspberry Pi Pico 2 (RP2350). HSTX HDMI video, SD card game browser, I2S audio, PS/2 input, and optional USB HID input.
+A ScummVM adventure-game engine running on the RP2350, on [frank-sdk](https://github.com/rh1tech/frank-sdk): HDMI (with sound), VGA or composite video, I2S/PWM/HDMI audio, USB and PS/2 input, an SD card game launcher and an in-game settings window.
 
 Derived from [Cabal](https://github.com/project-cabal/cabal), a community-maintained fork of [ScummVM](https://www.scummvm.org/) by Eugene Sandulenko, Max Horn, Travis Howell and many others.
 
@@ -10,8 +10,10 @@ Derived from [Cabal](https://github.com/project-cabal/cabal), a community-mainta
 
 | | |
 |---|---|
-| ![Boot intro](screenshots/intro.png) | ![Game selector](screenshots/loader.png) |
-| Boot intro | SD card game selector |
+| ![Welcome](screenshots/welcome.png) | ![Game list](screenshots/launcher.png) |
+| Welcome screen with the boot log | Game list (F11) |
+| ![Settings, sound](screenshots/settings_sound.png) | ![Settings, game](screenshots/settings_game.png) |
+| Settings window (F12) over Full Throttle | Saving and loading from the settings |
 | ![Gobliiins](screenshots/gobliins.png) | ![Legend of Kyrandia](screenshots/kyra.png) |
 | Gobliiins (GOB) | Legend of Kyrandia (KYRA) |
 | ![Leisure Suit Larry](screenshots/larry.png) | ![Full Throttle](screenshots/throttle.png) |
@@ -33,97 +35,67 @@ Derived from [Cabal](https://github.com/project-cabal/cabal), a community-mainta
 
 ## Hardware platform
 
-FRANK Quest targets the RP2350 with two board layouts:
+FRANK Quest is built on [frank-sdk](https://github.com/rh1tech/frank-sdk) (the `frank-sdk/`
+submodule): clocks, PSRAM, the heap's base, the console, hang recovery, video, sound, the
+microSD card, USB and PS/2 input all come from it, for every board it knows that has a
+picture and 8 MB of PSRAM:
 
-| Variant | Hardware |
-|---------|----------|
-| M2      | [FRANK](https://rh1.tech/projects/frank?area=about) / [Murmulator 2.0](https://murmulator.ru) |
-| M1      | Murmulator 1.x |
+| Board | Hardware | Video | Sound |
+|-------|----------|-------|-------|
+| `M2`  | [FRANK](https://rh1.tech/projects/frank?area=about) / [Murmulator 2.0](https://murmulator.ru) (FRANK, PGA, MegaFRANK, miniFRANK) | HDMI, VGA, composite | HDMI, I2S DAC, PWM |
+| `M1`  | Murmulator 1.x + Pico 2 | HDMI, VGA | HDMI, I2S DAC, PWM |
+| `NA`, `NB` | FRANK Next rev A / rev B | HDMI | HDMI, TLV320 |
+| `FZ`  | FRANK Z0 | HDMI | HDMI, TLV320, PCM5122 HAT |
+| `FN`  | FRANK Nano | HDMI | HDMI |
+| `Z0`  | Waveshare RP2350-PiZero | HDMI | HDMI, PCM5122 HAT, I2S, PWM |
+| `PC`  | Olimex PICO-PC + Pico 2 | HDMI, VGA | HDMI, PWM |
+| `OL`  | Olimex RP2350pc | HDMI | HDMI, ES8311 |
+| `AF`  | Adafruit Fruit Jam | HDMI | HDMI, TLV320 |
 
-Pick the variant at build time:
+Pins live only in `frank-sdk/boards/*.yaml` (tables in `frank-sdk/docs/boards/`).
 
-```bash
-./build.sh M2          # FRANK / Murmulator 2.0
-./build.sh M1          # Murmulator 1.x
-```
+### How it runs
 
-The active layout drives all GPIO assignments (HDMI, SD, PS/2, I2S, PSRAM CS) via `src/board_config.h`.
+- **Core 0**: ScummVM (the engines, the launcher, the menus), USB host, PS/2, the SD card.
+- **Core 1**: the video output's interrupt and, between its interrupts, ScummVM's mixer
+  (every engine's synthesisers: the AdLib emulation, iMUSE, the digital streams). The
+  engine never waits for the sound, and a slow frame never starves it.
+- **Video**: two 320x240 8-bit frame buffers in SRAM, flipped at vertical blank with
+  their palette; the game's screen surface is in SRAM too. Only the rows that changed
+  since a buffer was last shown are copied into it, and a frame with nothing new is not
+  composed at all.
+- **Sound**: mixed at 22050 Hz (or 44100, a setting) and filtered up to 44.1 kHz, out
+  through HDMI (data islands), the board's I2S DAC or codec, or PWM.
+- **Memory**: every allocation a game makes goes to its own PSRAM heap (7.5 MB), which is
+  made anew when the game ends: the next game starts on a clean heap, without a reboot.
 
 ## Features
 
-- HSTX HDMI video, 320×200 letterboxed to 320×240, double-buffered framebuffer in SRAM
-- I2S and HDMI audio output paths (TDA1387 / PCM5102 over I2S, audio frames embedded in HDMI)
-- SD card game browser
-- ScummVM-compatible save/load on the SD card
-- PS/2 keyboard and mouse on a single shared PIO program (`drivers/ps2/ps2.pio`)
-- USB HID keyboard and mouse via TinyUSB host (`drivers/usbhid/`), with host-side typematic repeat
-- PS/2 and USB HID can run at the same time
-- Custom dlmalloc heap backed entirely by 8 MB external PSRAM
-- 8 MB QSPI PSRAM auto-detected for both RP2350A (GPIO 8 / 19) and RP2350B (GPIO 47) packages
-- Configurable CPU / PSRAM / Flash overclock at build time (504 / 133 / 66 MHz default)
+- Welcome screen with the boot log, and a game launcher in the look of the adventure
+  games it starts (a night over Daventry and Melee Island, palette-cycled stars and sea)
+- **F11**: the game list over the paused game: Esc goes back to it, another game starts instead (Ctrl+Alt+Del leaves for the list)
+- **F12**: the settings window over the paused game: sound output and volumes, subtitles
+  and text speed, saving and loading, mouse and gamepad speed, frame counter, CPU clock
+- HDMI with sound, VGA (HSTX or PIO) and composite builds
+- USB keyboards, mice and gamepads (also through a hub), PS/2 keyboard and mouse, NES/SNES
+  pads; a gamepad moves the pointer and clicks
+- Saves in `/quest/saves`, one set per game; settings in `/quest/frank-quest.ini`
+- Hang recovery and safe mode (frank-sdk): a stuck board reboots by itself and reports where
 
 ## Hardware requirements
 
-- Raspberry Pi Pico 2 (RP2350) or compatible RP2350A / RP2350B board
-- 8 MB QSPI PSRAM (mandatory, see below)
-- HDMI connector wired through 270 Ω resistors (the RP2350 drives HDMI directly via HSTX)
-- SD card module (1-bit SD over PIO, see SD pin map)
-- PS/2 keyboard and mouse (always available), and/or USB keyboard and mouse via the native USB port (built with the `usb-hid` flag)
-- I2S DAC module (e.g. TDA1387, PCM5102) for line-level audio out
-
-> USB HID and the USB serial console cannot coexist. With `usb-hid` enabled, the native USB port runs the host stack and debug logging is rerouted to UART.
-
-### PSRAM is mandatory
-
-ScummVM's runtime (heap-allocated game state, decoded resources, mixer ring buffers, font caches) does not fit in the RP2350's 520 KB of SRAM. FRANK Quest installs a custom dlmalloc backed entirely by external PSRAM (`drivers/psram_init.c`, `drivers/dlmalloc.c`). Without PSRAM the firmware will not boot.
-
-Three ways to get a PSRAM-equipped board:
-
-1. Solder a PSRAM chip on top of the flash chip of an RP2350 clone (SOP-8 flash chips are mostly only on clones, not the original Pico 2).
-2. Build a [Nyx 2](https://rh1.tech/projects/nyx?area=nyx2), a DIY RP2350 board with integrated PSRAM.
-3. Buy a [Pimoroni Pico Plus 2](https://shop.pimoroni.com/products/pimoroni-pico-plus-2?variant=42092668289107), a ready-made Pico 2 with 8 MB PSRAM.
-
-## Pin assignment
-
-> Both layouts are defined in `src/board_config.h`. SD pins are also exported through `drivers/sdcard/sdcard.h`.
-
-| Subsystem     | Signal | M1 GPIO | M2 GPIO |
-|---------------|--------|--------:|--------:|
-| HDMI          | CLK−   | 6       | 12      |
-|               | CLK+   | 7       | 13      |
-|               | D0−    | 8       | 14      |
-|               | D0+    | 9       | 15      |
-|               | D1−    | 10      | 16      |
-|               | D1+    | 11      | 17      |
-|               | D2−    | 12      | 18      |
-|               | D2+    | 13      | 19      |
-| SD card       | CLK    | 2       | 6       |
-|               | CMD    | 3       | 7       |
-|               | D0     | 4       | 4       |
-|               | D3     | 5       | 5       |
-| PS/2 keyboard | CLK    | 0       | 2       |
-|               | DATA   | 1       | 3       |
-| PS/2 mouse    | CLK    | 14      | 0       |
-|               | DATA   | 15      | 1       |
-| I2S audio     | DATA   | 26      | 9       |
-|               | BCLK   | 27      | 10      |
-|               | LRCLK  | 28      | 11      |
-
-### PSRAM (auto-detected)
-
-| Chip Package | CS GPIO |
-|--------------|---------|
-| RP2350B      | 47      |
-| RP2350A (M1) | 19      |
-| RP2350A (M2) | 8       |
+- An RP2350 board from the table above, with 8 MB of PSRAM (mandatory: ScummVM's state does
+  not fit in 520 KB of SRAM)
+- A microSD card (FAT32 or exFAT)
+- A USB or PS/2 keyboard and mouse, or a gamepad
 
 ## How to use
 
 ### SD card setup
 
-1. Format an SD card as FAT32.
+1. Format an SD card as FAT32 or exFAT.
 2. Create a top-level directory called `quest`.
-3. Copy each game's data files into a subdirectory of `quest/`. The subdirectory name has to match one of the names below, otherwise the selector won't pick it up.
+3. Copy each game's data files into a subdirectory of `quest/`. The subdirectory name has to match one of the names below, otherwise the launcher won't pick it up.
 4. Insert the SD card and power on the device.
 
 ### Game directory names
@@ -228,11 +200,12 @@ SD:/
 
 ### Boot flow
 
-1. **Welcome screen.** Short intro with logo, version, ticker, and sinescroll. Any keypress or mouse-button press skips it.
-2. **Selector.** Animated list of detected games on the SD card. Cursor keys or mouse to choose, **Enter** or click to launch.
-3. **Game.** The chosen ScummVM engine runs, the same way it would on a desktop.
-
-The selector enumerates `/quest/*` lazily, with no preloading and no global manifest.
+1. **Welcome screen.** The title, the boot log (board, clocks, SD card, sound) in a framed
+   dialog. Any key skips it (Settings > Display > Skip welcome skips it for good).
+2. **Game list.** Every game found under `/quest`, its engine beside it. Up/Down, Page
+   Up/Down, Home/End or the first letter of a name to choose, **Enter** or a click to play,
+   **F12** for the settings. The game played last is selected at power-on.
+3. **Game.** The chosen ScummVM engine runs; **F11** shows the list over it (Esc returns to the game).
 
 ### In-game
 
@@ -240,86 +213,96 @@ The selector enumerates `/quest/*` lazily, with no preloading and no global mani
 |----------------------|--------|
 | Cursor keys / mouse  | Game input (engine-specific) |
 | Esc                  | Skip dialogue / cutscene |
-| Space                | Pause |
-| Ctrl+Alt+Del         | Quit current game and return to selector |
+| F12                  | Settings window (the game pauses) |
+| F11                  | Game list over the paused game: Esc returns, Enter on another game switches |
+| Ctrl+Alt+Del         | Leave the game for the game list |
 
-Bindings follow upstream ScummVM defaults; some engines ignore individual keys.
+Gamepad: the d-pad or the left stick moves the pointer, A is the left button, B the right
+one, Start is Esc, Select opens the settings, Y is `.` (skip a line), X is Enter, LB is F9
+and RB F5 (SCUMM's own menu).
+
+### Settings (F12)
+
+| Page     | Settings |
+|----------|----------|
+| Sound    | Master volume, music, effects, speech, the output (Auto, HDMI, I2S DAC, PWM, speaker, headphones, DAC HAT: switched at once), mixer rate |
+| Game     | Subtitles, text speed, save and load (slots 1-9), back to the game list |
+| Controls | Mouse speed, gamepad pointer speed |
+| Display  | Frame counter, skip the welcome screen |
+| System   | CPU clock (from the next start; a clock that fails falls back by itself), about, restart |
+
+*Save settings* writes them to `/quest/frank-quest.ini`.
 
 ## Building
 
 ### Prerequisites
 
-1. Install the [Raspberry Pi Pico SDK](https://github.com/raspberrypi/pico-sdk) (version 2.0+).
-2. `export PICO_SDK_PATH=/path/to/pico-sdk`.
-3. Install the ARM GCC toolchain (`arm-none-eabi-gcc`).
-4. Install `cmake` and `picotool`.
+1. The [Raspberry Pi Pico SDK](https://github.com/raspberrypi/pico-sdk) 2.x (`PICO_SDK_PATH`,
+   default `~/pico/pico-sdk`), the ARM GCC toolchain, `cmake`, `ninja`, `picotool`.
+2. The frank-sdk submodule: `git submodule update --init`.
 
 ### Build
 
 ```bash
-git clone https://github.com/rh1tech/frank-quest.git
-cd frank-quest
-./build.sh                       # M2, 504 / 133 / 66 MHz, PS/2 input
-./build.sh M1                    # Murmulator 1.x layout
-./build.sh M2 504 133 66 usb-hid # M2 with USB HID keyboard / mouse
-./build.sh M2 252 100 50         # Conservative timings
-./build.sh M1 clean              # Wipe build dir first
+./build.sh                         # M2, the bench build: USB CDC console, PS/2 input
+./build.sh M2 hid                  # M2, the release build: USB is the keyboard/mouse/pad host
+./build.sh M2 hid -DFRANK_VIDEO_OUT=vga
+./build.sh M2 hid -DFRANK_VIDEO_OUT=composite
+./build.sh M1 hid                  # any board: M1 M2 NA NB FZ FN Z0 PC TW AF OL
+./build.sh M2 -DFQ_OVERCLOCK=OFF   # 378 MHz instead of 504
+CLEAN=1 ./build.sh M2              # start the build directory over
 ```
 
-Output: `build/frank-quest.uf2` and `build/frank-quest.elf`.
-
-### Build options
-
-`build.sh [BOARD] [CPU_MHZ] [PSRAM_MHZ] [FLASH_MHZ] [usb-hid] [clean]`
-
-| Slot         | Values                          | Default | Notes |
-|--------------|---------------------------------|---------|-------|
-| `BOARD`      | `M1`, `M2`                      | `M2`    | Pin layout |
-| `CPU_MHZ`    | `252`, `378`, `504`             | `504`   | Auto-selects core voltage (1.50 / 1.60 / 1.65 V) |
-| `PSRAM_MHZ`  | `84`, `100`, `133`, `166`       | `133`   | QMI PSRAM bus cap |
-| `FLASH_MHZ`  | any MHz value                   | `66`    | QMI flash bus cap |
-| `usb-hid`    | flag                            | off     | USB HID keyboard / mouse, UART for console |
-| `clean`      | flag                            | off     | `rm -rf ./build` before configure |
+Output: `build/<board>[-hid][-<options>]/<board>_frank-quest_<output>_<MHz>.uf2`.
 
 ### Release builds
 
 ```bash
-./release.sh           # prompts for version
-./release.sh 1.00      # non-interactive
+./release.sh           # the version in version.txt
+./release.sh 1.01      # set the version first
 ```
 
-Output goes to `releases/m1p2_frank-quest_<MAJOR>_<MINOR>.uf2` and `releases/m2p2_frank-quest_<MAJOR>_<MINOR>.uf2`. Both ship with USB HID enabled, at 504 / 100 / 66 MHz by default. Override with `RELEASE_CPU_SPEED`, `RELEASE_PSRAM_SPEED`, `RELEASE_FLASH_SPEED`.
+Every board and output into `releases/<board>_frank-quest_<output>_<MHz>_<MAJOR>_<MINOR>.uf2`.
 
 ### Flashing
 
 ```bash
-# With the device in BOOTSEL mode:
-./flash.sh
-
-# Or manually:
-picotool load -f build/frank-quest.uf2
-picotool reboot -f
+./flash.sh build/m2    # a running bench build is sent ~BOOT~, then picotool loads the image
 ```
+
+### The bench
+
+A bench build (`./build.sh` without `hid`) has the frank-sdk console on the native USB
+port: `~BOOT~`, `~RST~` and `~C command~` (`~C help~` lists them). `tools/fq.py` drives it:
+
+```bash
+tools/fq.py tap 28 wait 10 cmd perf shot build/game.png   # Enter, 10 s, the load, a screenshot
+tools/bench.sh 3 40                                       # game 3 of the list for 40 s, its load
+tools/prof.py 0                                           # where core 0 spends its time
+```
+
+Commands: `perf` (frames a second, core 0's idle time, the mixer's share of core 1), `fps`
+(the counter on screen), `shot`, `key`/`tap`/`click`/`btn`/`move` (input), `ls`, `tone`,
+`mem`, `stack`, `prof`/`prof1`, and frank-sdk's own (`clocks`, `bootinfo`, `sd`, `keys`...).
 
 ## Troubleshooting
 
 ### Device won't boot / blank HDMI
 
-- Check the board has 8 MB PSRAM and the right CS pin (GPIO 47 for RP2350B, 8 / 19 for RP2350A).
-- Check HDMI is wired through 270 Ω resistors on the correct GPIOs for the chosen variant.
-- Drop CPU and PSRAM speeds: `./build.sh M2 252 100 50`. PSRAM at 166 MHz is corner-case sensitive to wiring.
+- Check the board has 8 MB PSRAM and that the image is for your board (its name starts with the board's id).
+- A monitor that shows nothing with HDMI sound: hold **DEL** at power-on (or press it on the welcome screen or the game list). The picture becomes plain DVI and the sound moves to the board's DAC, saved for later boots; Settings > Sound > Output brings HDMI sound back.
+- Try 378 MHz: Settings > System > CPU clock, or `./build.sh M2 hid -DFQ_OVERCLOCK=OFF`.
 
-### USB HID keyboard / mouse not detected
+### USB keyboard / mouse not detected
 
-- Re-flash with `usb-hid`: `./build.sh M2 504 133 66 usb-hid`.
-- USB HID and USB serial cannot coexist. Debug output goes to UART (115200 baud) when USB HID is enabled.
-- Some hubs and "smart" keyboards have report descriptors that need extra parsing. The generic descriptor parser is in `drivers/usbhid/hid_app.c`.
+- Use a release (`hid`) build: on M1/M2/PC/Z0 the native USB port is either the console
+  (bench builds) or the USB host (release builds), never both. PS/2 works in both.
 
 ### A game doesn't appear in the selector
 
 - The directory name has to match the table in [Game directory names](#game-directory-names) above.
 - For SCUMM titles, the listed probe file (`000.LFL`, `monkey.000`, `tentacle.000`, ...) has to be present and readable.
-- Check the UART or USB serial log on boot, the selector logs each scanned directory.
+- A bench build's console logs each scanned directory (`~C ls /quest~` lists the folder).
 
 ### Slow boot or game scan
 
@@ -331,7 +314,7 @@ Copyright © 2026 Mikhail Matveev <<xtreme@rh1.tech>>
 
 Code authored for FRANK Quest is licensed under the GNU General Public License, version 3 or later (GPL-3.0-or-later). See [LICENSE](LICENSE).
 
-The bulk of `src/` and parts of `drivers/sdcard/` come from upstream Cabal (a fork of ScummVM) and stay under their original ScummVM license terms: primarily GPL-2.0-or-later, with LGPL-2.1-or-later, BSD, and GPLv3-with-font-exception parts as noted per file. The upstream license texts are kept verbatim:
+The bulk of `src/` comes from upstream Cabal (a fork of ScummVM) and stay under their original ScummVM license terms: primarily GPL-2.0-or-later, with LGPL-2.1-or-later, BSD, and GPLv3-with-font-exception parts as noted per file. The upstream license texts are kept verbatim:
 
 | File                                  | What it covers |
 |---------------------------------------|----------------|
@@ -347,10 +330,8 @@ Selected non-Cabal third-party components carry their own headers:
 
 | Component                            | Path                          | License |
 |--------------------------------------|-------------------------------|---------|
-| dlmalloc (Doug Lea)                  | `drivers/dlmalloc.c`          | Public domain (CC0) |
-| pico_fatfs SD card / PIO SPI         | `drivers/sdcard/`             | BSD-2-Clause (Elehobica) |
-| `Ps2Kbd_Mrmltr` (PS/2 PIO driver)    | `drivers/ps2/kbd/`            | GPL-2.0-or-later (mrmltr) |
-| TinyUSB HID host glue                | `drivers/usbhid/hid_app.c`    | MIT (TinyUSB), see file header |
+| frank-sdk (board support, drivers)   | `frank-sdk/`                  | MIT, third-party parts under their own (see its LICENSE) |
+| 6x8 font (frank-msx)                 | `src/ui/font6x8.c`            | GPL-3.0-or-later |
 
 ## Acknowledgments
 
@@ -358,11 +339,11 @@ Selected non-Cabal third-party components carry their own headers:
 |---------|-----------|---------|----------|
 | [Cabal](https://github.com/project-cabal/cabal) | Project Cabal contributors | GPL-2.0-or-later | Engine code (AGI, SCI, SCUMM, GOB, KYRA) and ScummVM common runtime |
 | [ScummVM](https://www.scummvm.org/) | The ScummVM team | GPL-2.0-or-later | Upstream of Cabal: adventure-game engines, common runtime, GUI |
+| [frank-sdk](https://github.com/rh1tech/frank-sdk) | Mikhail Matveev and its sources | MIT | Boards, clocks, PSRAM, video, sound, SD card, USB, PS/2, recovery |
 | [Raspberry Pi Pico SDK](https://github.com/raspberrypi/pico-sdk) | Raspberry Pi Foundation | BSD-3-Clause | HAL, HSTX, PIO, DMA, multicore |
-| [TinyUSB](https://github.com/hathach/tinyusb) | Ha Thach | MIT | USB HID host driver |
-| [pico_fatfs](https://github.com/elehobica/pico_fatfs_test) | Elehobica | BSD-2-Clause | SD card PIO-SPI driver |
-| [FatFs](http://elm-chan.org/fsw/ff/) | ChaN | Custom permissive | FAT32 filesystem |
-| [dlmalloc](http://gee.cs.oswego.edu/dl/html/malloc.html) | Doug Lea | Public domain | PSRAM heap allocator |
+| [TinyUSB](https://github.com/hathach/tinyusb) | Ha Thach | MIT | USB host (in frank-sdk) |
+| [FatFs](http://elm-chan.org/fsw/ff/) | ChaN | Custom permissive | FAT32/exFAT (in frank-sdk) |
+| [dlmalloc](http://gee.cs.oswego.edu/dl/html/malloc.html) | Doug Lea | Public domain | Heaps (in frank-sdk) |
 
 Special thanks to:
 

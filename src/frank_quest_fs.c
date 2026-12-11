@@ -11,27 +11,30 @@
  */
 
 #include "frank_quest_fs.h"
-#include "fatfs/ff.h"
-#include "fatfs/diskio.h"
+#include "ff.h"
+#include "frank/platform.h"
+#include "fq_platform.h"
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
-
-// External PSRAM allocation
-extern void *psram_malloc(size_t size);
-extern void psram_free(void *ptr);
-
-// External audio processing (to prevent audio freeze during file I/O)
-#ifdef USE_I2S_AUDIO
-extern void cabal_audio_process_frame(void);
-#endif
 
 //============================================================================
 // Internal State
 //============================================================================
 
-static FATFS g_fatfs;
 static bool g_initialized = false;
+
+// FatFs is not re-entrant (FF_FS_REENTRANT 0) and the SD card is one SPI
+// bus, but both cores read files: core 0 the engines, core 1 the mixer
+// (sound streamed from the card: Kyrandia's VOCs, the talkies' voices).
+// Every FatFs call holds this lock; the handle pools too.
+// (fq_lock.c's lock: interrupts never masked, core 1's video must not wait)
+static fq_rlock_t g_fs_mutex = {-1, 0};
+#define LOCKED(expr) ({ fq_rlock_enter(&g_fs_mutex); __typeof__(expr) _r = (expr); \
+                        fq_rlock_exit(&g_fs_mutex); _r; })
+
+void fq_fs_lock(void) { fq_rlock_enter(&g_fs_mutex); }
+void fq_fs_unlock(void) { fq_rlock_exit(&g_fs_mutex); }
 
 // File handle wrapper
 struct CabalFile {
@@ -41,7 +44,7 @@ struct CabalFile {
 
 // Directory handle wrapper
 struct CabalDir {
-    DIR dir;
+    FFDIR dir;
     bool valid;
 };
 
@@ -61,41 +64,11 @@ CabalFsResult cabal_fs_init(void) {
         return CABAL_FS_OK;
     }
 
-    printf("Cabal FS: Initializing SD card...\n");
-
-    // Initialize the disk
-    DSTATUS stat = disk_initialize(0);
-    if (stat & STA_NOINIT) {
-        printf("Cabal FS: Failed to initialize SD card (status=%d)\n", stat);
-        return CABAL_FS_NOT_READY;
-    }
-
-    printf("Cabal FS: SD card initialized, mounting filesystem...\n");
-
-    // Mount the filesystem
-    FRESULT res = f_mount(&g_fatfs, "0:", 1);
-    if (res != FR_OK) {
-        printf("Cabal FS: Failed to mount filesystem (error=%d)\n", res);
-        return CABAL_FS_ERROR;
-    }
-
-    // Initialize file handle pool
+    // frank_sd_mount() (frank-sdk) mounted the card at "0:". No
+    // f_getfree() here: on a big exFAT card it reads the whole FAT.
     memset(g_files, 0, sizeof(g_files));
     memset(g_dirs, 0, sizeof(g_dirs));
-
     g_initialized = true;
-
-    // Print filesystem info
-    DWORD free_clusters;
-    FATFS *fs;
-    res = f_getfree("0:", &free_clusters, &fs);
-    if (res == FR_OK) {
-        uint32_t free_kb = (free_clusters * fs->csize) / 2;
-        printf("Cabal FS: Mounted successfully, %lu KB free\n", (unsigned long)free_kb);
-    } else {
-        printf("Cabal FS: Mounted successfully\n");
-    }
-
     return CABAL_FS_OK;
 }
 
@@ -108,7 +81,7 @@ uint32_t cabal_fs_free_space(void) {
 
     DWORD free_clusters;
     FATFS *fs;
-    FRESULT res = f_getfree("0:", &free_clusters, &fs);
+    FRESULT res = LOCKED(f_getfree("0:", &free_clusters, &fs));
     if (res != FR_OK) return 0;
 
     // Return bytes
@@ -119,16 +92,16 @@ void cabal_fs_session_reset(void) {
     if (!g_initialized) return;
     // Close any file handles the previous session forgot to release,
     // then zero the pools. SD card stays mounted (no f_mount() bounce)
-    // because the filesystem state in g_fatfs is independent of the
+    // because the filesystem state is independent of the
     // handle pools.
     for (int i = 0; i < MAX_OPEN_FILES; i++) {
         if (g_files[i].valid) {
-            f_close(&g_files[i].fil);
+            LOCKED(f_close(&g_files[i].fil));
         }
     }
     for (int i = 0; i < MAX_OPEN_DIRS; i++) {
         if (g_dirs[i].valid) {
-            f_closedir(&g_dirs[i].dir);
+            LOCKED(f_closedir(&g_dirs[i].dir));
         }
     }
     memset(g_files, 0, sizeof(g_files));
@@ -139,13 +112,19 @@ void cabal_fs_session_reset(void) {
 // File Operations
 //============================================================================
 
+// the slot is taken (valid) at once, under the lock: the caller clears it
+// if the open fails
 static struct CabalFile *alloc_file_handle(void) {
+    fq_fs_lock();
     for (int i = 0; i < MAX_OPEN_FILES; i++) {
         if (!g_files[i].valid) {
             memset(&g_files[i], 0, sizeof(struct CabalFile));
+            g_files[i].valid = true;
+            fq_fs_unlock();
             return &g_files[i];
         }
     }
+    fq_fs_unlock();
     return NULL;
 }
 
@@ -175,12 +154,13 @@ CabalFile *cabal_file_open(const char *path) {
     char fullpath[512];
     build_fullpath(fullpath, sizeof(fullpath), path);
 
-    FRESULT res = f_open(&file->fil, fullpath, FA_READ);
+    FRESULT res = LOCKED(f_open(&file->fil, fullpath, FA_READ));
     if (res != FR_OK) {
         // Don't print error for common "file not found" case
         if (res != FR_NO_FILE && res != FR_NO_PATH) {
             printf("Cabal FS: Failed to open '%s' (error=%d)\n", fullpath, res);
         }
+        file->valid = false;
         return NULL;
     }
 
@@ -201,9 +181,10 @@ CabalFile *cabal_file_open_write(const char *path) {
     build_fullpath(fullpath, sizeof(fullpath), path);
 
     // Create or truncate file for writing
-    FRESULT res = f_open(&file->fil, fullpath, FA_WRITE | FA_CREATE_ALWAYS);
+    FRESULT res = LOCKED(f_open(&file->fil, fullpath, FA_WRITE | FA_CREATE_ALWAYS));
     if (res != FR_OK) {
         printf("Cabal FS: Failed to create '%s' (error=%d)\n", fullpath, res);
+        file->valid = false;
         return NULL;
     }
 
@@ -214,73 +195,38 @@ CabalFile *cabal_file_open_write(const char *path) {
 void cabal_file_close(CabalFile *file) {
     if (!file || !file->valid) return;
 
-    f_close(&file->fil);
+    LOCKED(f_close(&file->fil));
     file->valid = false;
 }
 
 int32_t cabal_file_read(CabalFile *file, void *buffer, uint32_t size) {
     if (!file || !file->valid || !buffer) return -1;
 
-#ifdef USE_I2S_AUDIO
-    // For large reads, chunk the operation and process audio between chunks
-    // to prevent audio underruns during file I/O
-    // Use 4KB chunks for more frequent audio processing
-    if (size > 4096) {
-        uint8_t *dst = (uint8_t *)buffer;
-        uint32_t total_read = 0;
-        while (size > 0) {
-            uint32_t chunk = (size > 4096) ? 4096 : size;
-            UINT bytes_read;
-            FRESULT res = f_read(&file->fil, dst, chunk, &bytes_read);
-            if (res != FR_OK) {
-                return (total_read > 0) ? (int32_t)total_read : -1;
-            }
-            total_read += bytes_read;
-            dst += bytes_read;
-            size -= bytes_read;
-            if (bytes_read < chunk) break;  // EOF
-            cabal_audio_process_frame();
-        }
-        return (int32_t)total_read;
+    // a game loading for long without asking for input is not a hang
+    frank_watchdog_feed();
+    // in 8 KB pieces, the lock let go between them: a big load on core 0
+    // must not hold off the mixer's reads on core 1 for long
+    uint8_t *dst = (uint8_t *)buffer;
+    uint32_t total = 0;
+    while (size > 0) {
+        const uint32_t chunk = size > 8192 ? 8192 : size;
+        UINT bytes_read = 0;
+        FRESULT res = LOCKED(f_read(&file->fil, dst, chunk, &bytes_read));
+        if (res != FR_OK) return total ? (int32_t)total : -1;
+        total += bytes_read;
+        dst += bytes_read;
+        size -= bytes_read;
+        if (bytes_read < chunk) break;
     }
-#endif
-
-    UINT bytes_read;
-    FRESULT res = f_read(&file->fil, buffer, size, &bytes_read);
-    if (res != FR_OK) {
-        return -1;
-    }
-
-    return (int32_t)bytes_read;
+    return (int32_t)total;
 }
 
 int32_t cabal_file_write(CabalFile *file, const void *buffer, uint32_t size) {
     if (!file || !file->valid || !buffer) return -1;
 
-#ifdef USE_I2S_AUDIO
-    // For large writes, chunk the operation and process audio between chunks
-    if (size > 4096) {
-        const uint8_t *src = (const uint8_t *)buffer;
-        uint32_t total_written = 0;
-        while (size > 0) {
-            uint32_t chunk = (size > 4096) ? 4096 : size;
-            UINT bytes_written;
-            FRESULT res = f_write(&file->fil, src, chunk, &bytes_written);
-            if (res != FR_OK) {
-                return (total_written > 0) ? (int32_t)total_written : -1;
-            }
-            total_written += bytes_written;
-            src += bytes_written;
-            size -= bytes_written;
-            if (bytes_written < chunk) break;  // Disk full?
-            cabal_audio_process_frame();
-        }
-        return (int32_t)total_written;
-    }
-#endif
 
     UINT bytes_written;
-    FRESULT res = f_write(&file->fil, buffer, size, &bytes_written);
+    FRESULT res = LOCKED(f_write(&file->fil, buffer, size, &bytes_written));
     if (res != FR_OK) {
         return -1;
     }
@@ -291,7 +237,7 @@ int32_t cabal_file_write(CabalFile *file, const void *buffer, uint32_t size) {
 CabalFsResult cabal_file_flush(CabalFile *file) {
     if (!file || !file->valid) return CABAL_FS_INVALID_PARAM;
 
-    FRESULT res = f_sync(&file->fil);
+    FRESULT res = LOCKED(f_sync(&file->fil));
     return (res == FR_OK) ? CABAL_FS_OK : CABAL_FS_ERROR;
 }
 
@@ -308,7 +254,7 @@ void *cabal_file_read_all(const char *path, uint32_t *size_out) {
     }
 
     // Allocate from PSRAM
-    void *buffer = psram_malloc(size);
+    void *buffer = malloc(size);
     if (!buffer) {
         printf("Cabal FS: Failed to allocate %lu bytes for '%s'\n",
                (unsigned long)size, path);
@@ -342,7 +288,7 @@ uint32_t cabal_file_tell(CabalFile *file) {
 CabalFsResult cabal_file_seek(CabalFile *file, uint32_t offset) {
     if (!file || !file->valid) return CABAL_FS_INVALID_PARAM;
 
-    FRESULT res = f_lseek(&file->fil, offset);
+    FRESULT res = LOCKED(f_lseek(&file->fil, offset));
     return (res == FR_OK) ? CABAL_FS_OK : CABAL_FS_ERROR;
 }
 
@@ -356,12 +302,16 @@ bool cabal_file_eof(CabalFile *file) {
 //============================================================================
 
 static struct CabalDir *alloc_dir_handle(void) {
+    fq_fs_lock();
     for (int i = 0; i < MAX_OPEN_DIRS; i++) {
         if (!g_dirs[i].valid) {
             memset(&g_dirs[i], 0, sizeof(struct CabalDir));
+            g_dirs[i].valid = true;
+            fq_fs_unlock();
             return &g_dirs[i];
         }
     }
+    fq_fs_unlock();
     return NULL;
 }
 
@@ -386,8 +336,9 @@ CabalDir *cabal_dir_open(const char *path) {
         snprintf(fullpath, sizeof(fullpath), "0:/%s", path);
     }
 
-    FRESULT res = f_opendir(&dir->dir, fullpath);
+    FRESULT res = LOCKED(f_opendir(&dir->dir, fullpath));
     if (res != FR_OK) {
+        dir->valid = false;
         return NULL;
     }
 
@@ -398,7 +349,7 @@ CabalDir *cabal_dir_open(const char *path) {
 void cabal_dir_close(CabalDir *dir) {
     if (!dir || !dir->valid) return;
 
-    f_closedir(&dir->dir);
+    LOCKED(f_closedir(&dir->dir));
     dir->valid = false;
 }
 
@@ -406,7 +357,7 @@ bool cabal_dir_read(CabalDir *dir, CabalDirEntry *entry) {
     if (!dir || !dir->valid || !entry) return false;
 
     FILINFO fno;
-    FRESULT res = f_readdir(&dir->dir, &fno);
+    FRESULT res = LOCKED(f_readdir(&dir->dir, &fno));
     if (res != FR_OK || fno.fname[0] == 0) {
         return false;
     }
@@ -426,7 +377,7 @@ bool cabal_path_exists(const char *path) {
     build_fullpath(fullpath, sizeof(fullpath), path);
 
     FILINFO fno;
-    return f_stat(fullpath, &fno) == FR_OK;
+    return LOCKED(f_stat(fullpath, &fno)) == FR_OK;
 }
 
 bool cabal_path_is_dir(const char *path) {
@@ -436,7 +387,7 @@ bool cabal_path_is_dir(const char *path) {
     build_fullpath(fullpath, sizeof(fullpath), path);
 
     FILINFO fno;
-    if (f_stat(fullpath, &fno) != FR_OK) return false;
+    if (LOCKED(f_stat(fullpath, &fno)) != FR_OK) return false;
     return (fno.fattrib & AM_DIR) != 0;
 }
 
@@ -446,7 +397,7 @@ CabalFsResult cabal_mkdir(const char *path) {
     char fullpath[512];
     build_fullpath(fullpath, sizeof(fullpath), path);
 
-    FRESULT res = f_mkdir(fullpath);
+    FRESULT res = LOCKED(f_mkdir(fullpath));
     if (res == FR_OK || res == FR_EXIST) {
         return CABAL_FS_OK;
     }
@@ -459,7 +410,7 @@ CabalFsResult cabal_remove(const char *path) {
     char fullpath[512];
     build_fullpath(fullpath, sizeof(fullpath), path);
 
-    FRESULT res = f_unlink(fullpath);
+    FRESULT res = LOCKED(f_unlink(fullpath));
     return (res == FR_OK) ? CABAL_FS_OK : CABAL_FS_ERROR;
 }
 

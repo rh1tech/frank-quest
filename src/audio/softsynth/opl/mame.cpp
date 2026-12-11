@@ -65,18 +65,22 @@ bool OPL::init() {
 }
 
 void OPL::reset() {
+	Common::StackLock chipLock(_chipMutex);   // FRANK Quest: the mixer generates on core 1
 	MAME::OPLResetChip(_opl);
 }
 
 void OPL::write(int a, int v) {
+	Common::StackLock chipLock(_chipMutex);   // FRANK Quest: the mixer generates on core 1
 	MAME::OPLWrite(_opl, a, v);
 }
 
 byte OPL::read(int a) {
+	Common::StackLock chipLock(_chipMutex);   // FRANK Quest: the mixer generates on core 1
 	return MAME::OPLRead(_opl, a);
 }
 
 void OPL::writeReg(int r, int v) {
+	Common::StackLock chipLock(_chipMutex);   // FRANK Quest: the mixer generates on core 1
 	MAME::OPLWriteReg(_opl, r, v);
 }
 

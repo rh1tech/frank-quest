@@ -123,7 +123,10 @@ int EmulatedAudioDevice::readBuffer(int16 *buffer, const int numSamples) {
 		if (step > (_nextTick >> FIXP_SHIFT))
 			step = (_nextTick >> FIXP_SHIFT);
 
-		generateSamples(buffer, step * stereoFactor);
+		{
+			Common::StackLock chipLock(_chipMutex);
+			generateSamples(buffer, step * stereoFactor);
+		}
 
 		_nextTick -= step << FIXP_SHIFT;
 		if (!(_nextTick >> FIXP_SHIFT)) {

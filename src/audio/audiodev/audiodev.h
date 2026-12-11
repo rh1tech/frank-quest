@@ -25,6 +25,7 @@
 
 #include "audio/audiostream.h"
 #include "common/func.h"
+#include "common/mutex.h"
 
 namespace Audio {
 
@@ -162,6 +163,15 @@ protected:
 	 * the device has no other means of setting the volume.
 	 */
 	void setChannelVolume(byte volume);
+
+	/**
+	 * FRANK Quest: the chip's state, between the engine's register writes
+	 * (core 0) and the sample generation in the mixer (core 1). Held around
+	 * generateSamples() only, not the timer callback (which takes the
+	 * engines' own mutexes before it writes registers), and by every
+	 * emulator's write/read/reset.
+	 */
+	Common::Mutex _chipMutex;
 
 private:
 	int _baseFreq;

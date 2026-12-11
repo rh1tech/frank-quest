@@ -7,72 +7,33 @@
  * Derived from Cabal (https://github.com/project-cabal/cabal).
  * SPDX-License-Identifier: GPL-2.0-or-later
  *
- * RP2350 OSystem implementation.
+ * The RP2350 OSystem, on frank-sdk (src/platform): the picture in SRAM frame
+ * buffers flipped at vblank, the mixer on core 1, keyboards, mice and pads.
  */
 
 #ifndef BACKENDS_PLATFORM_RP2350_SYSTEM_H
 #define BACKENDS_PLATFORM_RP2350_SYSTEM_H
 
-#include "common/system.h"
 #include "common/events.h"
-#include "graphics/surface.h"
+#include "common/system.h"
 #include "graphics/palette.h"
+#include "graphics/surface.h"
 
 namespace Audio {
 class MixerImpl;
 }
 
-/**
- * OSystem implementation for RP2350 (Raspberry Pi Pico 2)
- */
 class OSystem_RP2350 : public OSystem, public Common::EventSource, public PaletteManager {
-protected:
-	// Screen
-	Graphics::Surface _screen;
-	Graphics::Surface _overlay;
-	int _screenWidth;
-	int _screenHeight;
-	int _shakeOffset;
-	bool _overlayVisible;
-
-	// Palette
-	byte _palette[256 * 3];
-	bool _paletteDirty;
-
-	// Mouse
-	struct MouseCursor {
-		byte *data;
-		int w, h;
-		int hotX, hotY;
-		uint32 keycolor;
-	} _cursor;
-	int _mouseX, _mouseY;
-	bool _mouseVisible;
-	uint8 _mouseButtons;
-	uint8 _prevMouseButtons;
-
-	// Audio
-	Audio::MixerImpl *_mixer;
-
-	// Timing
-	uint32 _startTime;
-
-	// State
-	bool _quitRequested;
-
 public:
 	OSystem_RP2350();
 	virtual ~OSystem_RP2350();
 
-	// OSystem interface
 	virtual void initBackend();
 
-	// Feature support
 	virtual bool hasFeature(Feature f);
 	virtual void setFeatureState(Feature f, bool enable);
 	virtual bool getFeatureState(Feature f);
 
-	// Graphics
 	virtual const GraphicsMode *getSupportedGraphicsModes() const;
 	virtual int getDefaultGraphicsMode() const;
 	virtual bool setGraphicsMode(int mode);
@@ -88,11 +49,9 @@ public:
 	virtual void updateScreen();
 	virtual void setShakePos(int shakeOffset);
 
-	// PaletteManager interface
 	virtual void setPalette(const byte *colors, uint start, uint num);
 	virtual void grabPalette(byte *colors, uint start, uint num);
 
-	// Overlay
 	virtual void showOverlay();
 	virtual void hideOverlay();
 	virtual Graphics::PixelFormat getOverlayFormat() const;
@@ -102,38 +61,75 @@ public:
 	virtual int16 getOverlayHeight();
 	virtual int16 getOverlayWidth();
 
-	// Mouse
 	virtual bool showMouse(bool visible);
 	virtual void warpMouse(int x, int y);
 	virtual void setMouseCursor(const void *buf, uint w, uint h, int hotspotX, int hotspotY,
 	                            uint32 keycolor, bool dontScale = false,
 	                            const Graphics::PixelFormat *format = NULL);
+	virtual void setCursorPalette(const byte *colors, uint start, uint num);
 
-	// Events
 	virtual uint32 getMillis();
 	virtual void delayMillis(uint msecs);
 	virtual void getTimeAndDate(TimeDate &t) const;
 
-	// Mutex
 	virtual MutexRef createMutex();
 	virtual void lockMutex(MutexRef mutex);
 	virtual void unlockMutex(MutexRef mutex);
 	virtual void deleteMutex(MutexRef mutex);
 
-	// Audio
 	virtual Audio::Mixer *getMixer();
 
-	// Misc
 	virtual void quit();
 	virtual void displayMessageOnOSD(const char *msg);
 	virtual void logMessage(LogMessageType::Type type, const char *message);
 
-	// EventSource interface
 	virtual bool pollEvent(Common::Event &event);
+
+	/* the frame again (after the F12 window): the game's picture and palette */
+	void redraw();
+	/* F11, Ctrl+Alt+Del, the menu's "Game list": back to the launcher */
+	bool launcherRequested() const { return _toLauncher; }
 
 protected:
 	Common::EventSource *getDefaultEventSource() { return this; }
-	void updatePalette();
+	void compose();
+	void runTimers();
+
+	Graphics::Surface _screen;
+	int _screenWidth, _screenHeight;
+	int _shakeOffset;
+	bool _overlayVisible;
+
+	byte _palette[256 * 3];
+	byte _cursorPalette[256 * 3];
+	bool _cursorPaletteEnabled;
+	bool _dirty;           // something to show since the last flip
+
+	struct {
+		int w, h, hotX, hotY;
+		uint32 keycolor;
+	} _cursor;
+	int _mouseX, _mouseY;
+	bool _mouseVisible;
+
+	Audio::MixerImpl *_mixer;
+	bool _quitRequested;
+	bool _toLauncher;
+
+	// the frame rate (the settings' "Show FPS")
+	uint32 _fpsT0, _fpsFrames, _fps;
+
+	// What each frame buffer lacks: the game's rows changed since it was
+	// last composed (y0 >= y1: none), the rows its cursor covers, whether it
+	// needs everything (the borders, after a shake, a mode change, the UI).
+	struct BufState {
+		int y0, y1;
+		int curY0, curY1;
+		bool full;
+	} _buf[2];
+	bool _fpsShown;
+	void markRows(int y0, int y1);
+	void markFull();
 };
 
 #endif // BACKENDS_PLATFORM_RP2350_SYSTEM_H

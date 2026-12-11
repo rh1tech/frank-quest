@@ -36,3 +36,6 @@ compile_commands.json
 # Debug files
 *.log
 *.dmp
+
+# Python bytecode (tools/)
+__pycache__/

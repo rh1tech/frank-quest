@@ -1,765 +1,168 @@
-# FRANK Quest - ScummVM port for RP2350
+#
+# FRANK Quest - ScummVM adventure games for RP2350, on frank-sdk
 #
 # Copyright (c) 2026 Mikhail Matveev <xtreme@rh1.tech>
 # https://github.com/rh1tech/frank-quest
 #
 # Derived from Cabal (https://github.com/project-cabal/cabal).
 # SPDX-License-Identifier: GPL-2.0-or-later
+#
+# ./build.sh [BOARD] [hid] [cmake options]
+#
+# The boards and outputs are frank-carma's: every frank-sdk board with a
+# picture and 8 MB of PSRAM (M1 M2 NA NB FZ FN Z0 PC TW AF OL; TW is unstable
+# in frank-sdk, -DFRANK_ALLOW_UNSTABLE=ON to build it), HDMI on each, VGA on
+# M1, M2 and PC (-DFRANK_VIDEO_OUT=vga; -DFRANK_VGA_BACKEND=hstx|pio),
+# composite on M2 (-DFRANK_VIDEO_OUT=composite). The board code (clocks,
+# PSRAM, the console, recovery, video, sound, the microSD, USB, PS/2) is
+# frank-sdk's (the frank-sdk submodule).
+#
+cmake_minimum_required(VERSION 3.19)
 
-cmake_minimum_required(VERSION 3.13)
+set(FQ_BOARDS M1 M2 NA NB FZ FN Z0 PC TW AF OL)
+set(FRANK_BOARD "M2" CACHE STRING "Board: ${FQ_BOARDS}")
+string(TOUPPER "${FRANK_BOARD}" FRANK_BOARD)
+if(NOT FRANK_BOARD IN_LIST FQ_BOARDS)
+    message(FATAL_ERROR "frank-quest: FRANK_BOARD must be one of ${FQ_BOARDS}")
+endif()
 
-# Set board to Pico 2 (RP2350)
-set(PICO_BOARD pico2 CACHE STRING "Pico board type")
+# The USB ports (frank-carma's). Where the native port is the only USB host
+# (M1, M2, PC, NA, NB, TW, OL, Z0) it stays the keyboard/mouse/gamepad host:
+# no console on M1/M2/PC/Z0 (their UART0 pins are the PS/2 mouse's), the UART
+# on NA/NB, TW and OL. A bench build takes -DFRANK_CONSOLE=usb (no USB input,
+# PS/2 and the console's keys only; build.sh without hid). FN, FZ and AF have
+# a device-only native port: the host is PIO-USB.
+if(NOT DEFINED FRANK_CONSOLE)
+    if(FRANK_BOARD MATCHES "^(M1|M2|PC|Z0|FZ|FN|AF)$")
+        set(FRANK_CONSOLE none CACHE STRING "Console: usb, uart or none")
+    elseif(FRANK_BOARD MATCHES "^(NA|NB|TW|OL)$")
+        set(FRANK_CONSOLE uart CACHE STRING "Console: usb, uart or none")
+    endif()
+endif()
+if(NOT DEFINED FRANK_USB_HOST AND FRANK_BOARD MATCHES "^(M1|M2|PC|NA|NB|TW|OL|Z0)$")
+    if(FRANK_CONSOLE STREQUAL "usb")
+        set(FRANK_USB_HOST none CACHE STRING "USB host: native, pio or none")
+    else()
+        set(FRANK_USB_HOST native CACHE STRING "USB host: native, pio or none")
+    endif()
+endif()
 
-# Board configuration variant (M1, M2) - M2 is default
-set(BOARD_VARIANT "M2" CACHE STRING "Board variant: M1 or M2")
+if(NOT FRANK_SDK)
+    set(FRANK_SDK ${CMAKE_CURRENT_LIST_DIR}/frank-sdk)
+endif()
+include(${FRANK_SDK}/cmake/board.cmake)
 
-# USB HID disabled by default (use USB serial console for debug)
-option(USB_HID_ENABLED "Enable USB HID for keyboard/mouse" OFF)
+set(FRANK_VIDEO_OUT "hdmi" CACHE STRING "Video output: hdmi, vga or composite")
+if(FRANK_VIDEO_OUT STREQUAL "vga" AND NOT FRANK_BOARD MATCHES "^(M1|M2|PC)$")
+    message(FATAL_ERROR "frank-quest: VGA is on M1, M2 and PC")
+endif()
+if(FRANK_VIDEO_OUT STREQUAL "composite" AND NOT FRANK_BOARD STREQUAL "M2")
+    message(FATAL_ERROR "frank-quest: composite is on M2")
+endif()
 
-# CPU overclock configuration (252, 378, 504 MHz)
-# 252 = no overclock (default), 378 = medium, 504 = high
-set(CPU_SPEED "252" CACHE STRING "CPU clock in MHz: 252, 378, 504")
-
-# PSRAM speed configuration (84, 100, 133, 166 MHz target)
-set(PSRAM_SPEED "133" CACHE STRING "PSRAM max frequency in MHz: 84, 100, 133, 166")
-
-# Flash speed cap (MHz). Used by set_flash_timings() in main.c to pick the
-# QMI divisor so flash stays at or below this frequency regardless of CPU.
-set(FLASH_SPEED "66" CACHE STRING "Flash max frequency in MHz")
-
-# CPU voltage selection based on speed
-if(CPU_SPEED GREATER_EQUAL 504)
-    set(CPU_VOLTAGE "VREG_VOLTAGE_1_65")
-elseif(CPU_SPEED GREATER_EQUAL 378)
-    set(CPU_VOLTAGE "VREG_VOLTAGE_1_60")
+# Clocks (frank-carma's). Overclocked: 504 MHz, or the board's highest (TW:
+# 378). Not: 378, or 252 where that is all the output takes (PIO HDMI
+# divides clk_sys by a whole number of 252 MHz: M1, Z0). Every 640x480
+# output needs clk_sys a multiple of 126 MHz.
+option(FQ_OVERCLOCK "Overclocked (504 MHz) instead of 378 MHz" ON)
+set(_pio_hdmi OFF)
+if(FRANK_VIDEO_OUT STREQUAL "hdmi" AND (FRANK_BOARD_VIDEO_BACKEND STREQUAL "pio" OR FRANK_HDMI_BACKEND STREQUAL "pio"
+        OR FRANK_HDMI_BACKEND STREQUAL "murm"))
+    set(_pio_hdmi ON)
+endif()
+if(FRANK_VIDEO_OUT STREQUAL "composite" AND NOT FQ_OVERCLOCK)
+    message(STATUS "frank-quest: composite runs at 504 MHz only: overclocked")
+    set(FQ_OVERCLOCK ON)
+endif()
+if(FQ_OVERCLOCK)
+    if(FRANK_BOARD STREQUAL "TW")
+        set(FQ_CPU_MHZ 378)
+    else()
+        set(FQ_CPU_MHZ 504)
+    endif()
+elseif(FRANK_BOARD STREQUAL "TW" OR _pio_hdmi)
+    set(FQ_CPU_MHZ 252)
 else()
-    set(CPU_VOLTAGE "VREG_VOLTAGE_1_50")
+    set(FQ_CPU_MHZ 378)
+endif()
+set(FQ_MHZ "" CACHE STRING "clk_sys in MHz (252, 378, 504) instead of FQ_OVERCLOCK's")
+if(FQ_MHZ)
+    set(FQ_CPU_MHZ ${FQ_MHZ})
+endif()
+if(FQ_CPU_MHZ GREATER_EQUAL 504)
+    set(FQ_VREG VREG_VOLTAGE_1_65)
+elseif(FQ_CPU_MHZ GREATER_EQUAL 378)
+    set(FQ_VREG VREG_VOLTAGE_1_50)
+else()
+    set(FQ_VREG VREG_VOLTAGE_1_10)
+endif()
+# the image's name: <board>_frank-quest_<output>_<MHz>.uf2 (vgapio: VGA on
+# PIO; dvi: frank-sdk's murm, plain DVI over PIO)
+set(FQ_OUT_NAME ${FRANK_VIDEO_OUT})
+if(FRANK_VIDEO_OUT STREQUAL "vga" AND FRANK_VGA_BACKEND STREQUAL "pio")
+    set(FQ_OUT_NAME vgapio)
+endif()
+if(FRANK_VIDEO_OUT STREQUAL "hdmi" AND FRANK_HDMI_BACKEND STREQUAL "murm")
+    set(FQ_OUT_NAME dvi)
+endif()
+set(FQ_IMAGE frank-quest_${FQ_OUT_NAME}_${FQ_CPU_MHZ})
+message(STATUS "frank-quest: ${FRANK_BOARD}, ${FRANK_VIDEO_OUT}, ${FQ_CPU_MHZ} MHz, console ${FRANK_CONSOLE}")
+
+if(NOT CMAKE_BUILD_TYPE)
+    set(CMAKE_BUILD_TYPE Release)
 endif()
 
-message(STATUS "FRANK Quest Build Configuration:")
-message(STATUS "  Board: ${BOARD_VARIANT}")
-message(STATUS "  CPU: ${CPU_SPEED} MHz")
-message(STATUS "  PSRAM: ${PSRAM_SPEED} MHz")
-message(STATUS "  Flash: ${FLASH_SPEED} MHz")
-message(STATUS "  Voltage: ${CPU_VOLTAGE}")
-message(STATUS "  USB HID: ${USB_HID_ENABLED}")
-
-# Disable SDK's new/delete overrides - we provide our own for PSRAM
-set(PICO_CXX_DISABLE_ALLOCATION_OVERRIDES 1)
-add_compile_definitions(PICO_CXX_DISABLE_ALLOCATION_OVERRIDES=1)
-
-include(pico_sdk_import.cmake)
-
-# Import pico-extras for audio_i2s library
-set(PICO_EXTRAS_PATH ${CMAKE_CURRENT_LIST_DIR}/pico-extras CACHE PATH "Path to pico-extras")
-if(EXISTS ${PICO_EXTRAS_PATH}/external/pico_extras_import.cmake)
-    include(${PICO_EXTRAS_PATH}/external/pico_extras_import.cmake)
-endif()
+include(${FRANK_SDK_DIR}/pico_sdk_import.cmake)
 
 project(frank-quest C CXX ASM)
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_CXX_STANDARD 17)
 
-# Version — read from version.txt on every configure so bumping the
-# file and rebuilding is enough to pick up the new value. Format is
-# "MAJOR MINOR" (e.g. "1 00" → v1.00, "1 23" → v1.23). MINOR is
-# zero-padded to 2 digits in the displayed form so versions sort
-# cleanly lexicographically.
-file(READ "${CMAKE_CURRENT_LIST_DIR}/version.txt" _frank_version_raw)
-string(STRIP "${_frank_version_raw}" _frank_version_raw)
-string(REPLACE " " ";" _frank_version_list "${_frank_version_raw}")
-list(LENGTH _frank_version_list _frank_version_len)
-if(_frank_version_len LESS 2)
-    message(FATAL_ERROR "version.txt must contain 'MAJOR MINOR' (e.g. '1 00')")
-endif()
-list(GET _frank_version_list 0 FRANK_QUEST_VERSION_MAJOR)
-list(GET _frank_version_list 1 FRANK_QUEST_VERSION_MINOR)
-string(LENGTH "${FRANK_QUEST_VERSION_MINOR}" _frank_minor_len)
-if(_frank_minor_len LESS 2)
-    set(FRANK_QUEST_VERSION "${FRANK_QUEST_VERSION_MAJOR}.0${FRANK_QUEST_VERSION_MINOR}")
+# version.txt holds "MAJOR MINOR" (release.sh writes it): "1 1" is 1.01. A
+# change to it configures every build directory again.
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${CMAKE_CURRENT_LIST_DIR}/version.txt)
+file(READ "${CMAKE_CURRENT_LIST_DIR}/version.txt" FQ_VERSION_RAW)
+string(STRIP "${FQ_VERSION_RAW}" FQ_VERSION_RAW)
+string(REGEX REPLACE "[ \t]+" ";" FQ_VERSION_PARTS "${FQ_VERSION_RAW}")
+list(GET FQ_VERSION_PARTS 0 FQ_VERSION_MAJOR)
+list(GET FQ_VERSION_PARTS 1 FQ_VERSION_MINOR)
+math(EXPR FQ_VERSION_MINOR "${FQ_VERSION_MINOR}")
+if(FQ_VERSION_MINOR LESS 10)
+    set(FQ_VERSION "${FQ_VERSION_MAJOR}.0${FQ_VERSION_MINOR}")
 else()
-    set(FRANK_QUEST_VERSION "${FRANK_QUEST_VERSION_MAJOR}.${FRANK_QUEST_VERSION_MINOR}")
+    set(FQ_VERSION "${FQ_VERSION_MAJOR}.${FQ_VERSION_MINOR}")
 endif()
-# Legacy alias so the CABAL_VERSION compile-define and version.cpp
-# continue to see the same string.
-set(CABAL_VERSION "${FRANK_QUEST_VERSION}")
-message(STATUS "FRANK Quest version: ${FRANK_QUEST_VERSION}")
-
-# Force CMake to re-run when version.txt changes so the compile
-# define stays in sync without `cmake ..` gymnastics.
-set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
-    "${CMAKE_CURRENT_LIST_DIR}/version.txt")
-
-# Override pico_malloc BEFORE SDK init: We provide our own __wrap_malloc/calloc/realloc/free
-# that route to PSRAM. The SDK's pico_malloc is guarded by "if (NOT TARGET pico_malloc)".
-add_library(pico_malloc INTERFACE)
-add_library(pico_malloc_headers INTERFACE)
-target_include_directories(pico_malloc_headers SYSTEM INTERFACE
-    ${PICO_SDK_PATH}/src/rp2_common/pico_malloc/include
-)
-target_link_options(pico_malloc INTERFACE
-    -Wl,--wrap=malloc
-    -Wl,--wrap=calloc
-    -Wl,--wrap=realloc
-    -Wl,--wrap=free
-)
+message(STATUS "frank-quest ${FQ_VERSION} for ${FRANK_BOARD} (${FRANK_BOARD_NAME})")
 
 pico_sdk_init()
 
-# Initialize pico-extras if available
-if(COMMAND pico_extras_init)
-    pico_extras_init()
-endif()
+add_subdirectory(${FRANK_SDK_DIR} frank-sdk)
 
-# Add FatFS library
-add_subdirectory(src/fatfs)
+include(cmake/scummvm_sources.cmake)
 
-# Add driver subdirectories
-add_subdirectory(drivers/sdcard)
-add_subdirectory(drivers/ps2)
-
-# USB HID drivers (optional - when enabled, USB serial is disabled)
-if(USB_HID_ENABLED)
-    add_subdirectory(drivers/usbhid)
-endif()
-
-# Create a library for core drivers
-add_library(drivers
-    drivers/HDMI.c
-    drivers/psram_init.c
-    drivers/psram_allocator.c
-    drivers/dlmalloc.c
-)
-target_include_directories(drivers PUBLIC
-    drivers
-    src
-)
-target_compile_definitions(drivers PRIVATE
-    BOARD_${BOARD_VARIANT}
-    PSRAM_MAX_FREQ_MHZ=${PSRAM_SPEED}
-    CABAL_PSRAM_SIZE_BYTES=8388608
-)
-# dlmalloc compiled in mspace-only mode — real malloc/free inside PSRAM,
-# isolated from newlib's SRAM heap.
-#
-# FOOTERS=1 adds an 8-byte magic footer to every chunk. Any bad free, double
-# free or overrun past a chunk's usable size is caught on the next malloc/free
-# rather than silently corrupting the free list and crashing much later (the
-# crash we saw was inside tmalloc_large / mspace_free on a stale free-list
-# pointer — the actual buggy write happened somewhere unrelated in time).
-# USAGE_ERROR_ACTION / CORRUPTION_ERROR_ACTION route to cabal_heap_error so the
-# diagnostic survives the expected trap that follows.
-set_source_files_properties(drivers/dlmalloc.c PROPERTIES COMPILE_DEFINITIONS
-    "ONLY_MSPACES=1;HAVE_MMAP=0;HAVE_MORECORE=0;NO_MALLOC_STATS=1;USE_LOCKS=0;ABORT_ON_ASSERT_FAILURE=0;MALLOC_FAILURE_ACTION=;LACKS_SYS_MMAN_H=1;LACKS_UNISTD_H=1;LACKS_SYS_PARAM_H=1;FOOTERS=1;PROCEED_ON_ERROR=0;MALLOC_INSPECT_ALL=1")
-target_link_libraries(drivers pico_stdlib hardware_dma hardware_pio hardware_spi)
-
-# ScummVM Common library
-set(COMMON_SOURCES
-    src/common/archive.cpp
-    src/common/config-manager.cpp
-    src/common/debug.cpp
-    src/common/error.cpp
-    src/common/EventDispatcher.cpp
-    src/common/EventMapper.cpp
-    src/common/fs.cpp
-    src/common/file.cpp
-    src/common/hashmap.cpp
-    src/common/language.cpp
-    src/common/memorypool.cpp
-    src/common/mutex.cpp
-    src/common/platform.cpp
-    src/common/random.cpp
-    src/common/rational.cpp
-    src/common/rendermode.cpp
-    src/common/str.cpp
-    src/common/stream.cpp
-    src/common/system.cpp
-    src/common/textconsole.cpp
-    src/common/tokenizer.cpp
-    src/common/util.cpp
-    src/common/md5.cpp
-    src/common/gui_options.cpp
-    src/common/macresman.cpp
-    src/common/timestamp.cpp
-    src/common/iff_container.cpp
-    src/common/ini-file.cpp
-    src/common/winexe.cpp
-    src/common/winexe_pe.cpp
-    src/common/localization.cpp
-    src/common/dcl.cpp
-)
-
-# ScummVM Graphics library
-set(GRAPHICS_SOURCES
-    src/graphics/pixelformat.cpp
-    src/graphics/surface.cpp
-    src/graphics/primitives.cpp
-    src/graphics/cursorman.cpp
-    src/graphics/thumbnail.cpp
-    # thumbnail_stub.cpp replaced by thumbnail_intern.cpp (for Kyrandia save thumbnails)
-    src/graphics/yuv_to_rgb.cpp
-    src/graphics/wincursor.cpp
-    src/graphics/maccursor.cpp
-)
-
-# GUI stubs for embedded
-set(GUI_SOURCES
-    src/gui/gui-manager.cpp
-)
-
-# Video decoder library (for GOB engine)
-set(VIDEO_SOURCES
-    src/video/video_decoder.cpp
-    src/video/coktel_decoder.cpp
-)
-
-# Image decoder library (for GOB engine)
-set(IMAGE_SOURCES
-    src/image/iff.cpp
-    src/image/codecs/codec.cpp
-    src/image/codecs/indeo3.cpp
-)
-
-# ScummVM Audio library
-set(AUDIO_SOURCES
-    src/audio/audiostream.cpp
-    src/audio/mixer.cpp
-    src/audio/rate.cpp
-    src/audio/mididrv.cpp
-    src/audio/midiparser.cpp
-    src/audio/midiparser_smf.cpp
-    src/audio/midiplayer.cpp
-    src/audio/mpu401.cpp
-    src/audio/musicplugin.cpp
-    src/audio/null.cpp
-    src/audio/softsynth/emu_pcspk.cpp
-    # Additional audio for GOB engine
-    src/audio/decoders/wave.cpp
-    src/audio/decoders/adpcm.cpp
-    src/audio/decoders/pcm.cpp
-    src/audio/mods/infogrames.cpp
-    src/audio/mods/module.cpp
-    src/audio/mods/paula.cpp
-    src/audio/mods/protracker.cpp
-    src/audio/softsynth/opl/dbopl.cpp
-    src/audio/softsynth/opl/dosbox.cpp
-    src/audio/softsynth/opl/mame.cpp
-    src/audio/audiodev/audiodev.cpp
-    src/audio/audiodev/opl.cpp
-    src/audio/audiodev/pcspk.cpp
-    src/audio/adlib.cpp
-    src/audio/softsynth/cms.cpp
-    src/audio/softsynth/sid.cpp
-    src/audio/softsynth/wave6581.cpp
-    src/audio/mods/tfmx.cpp
-)
-
-# ScummVM Base library
-set(BASE_SOURCES
-    src/base/plugins.cpp
-    src/base/version.cpp
-)
-
-# ScummVM Engine infrastructure
-set(ENGINE_SOURCES
-    src/engines/engine.cpp
-    src/engines/advancedDetector.cpp
-    src/engines/game.cpp
-    src/engines/savestate.cpp
-    src/engines/obsolete.cpp
-    src/engines/dialogs.cpp
-)
-
-# AGI Engine sources
-set(AGI_ENGINE_SOURCES
-    src/engines/agi/agi.cpp
-    src/engines/agi/checks.cpp
-    src/engines/agi/console.cpp
-    src/engines/agi/cycle.cpp
-    src/engines/agi/detection.cpp
-    src/engines/agi/global.cpp
-    src/engines/agi/graphics.cpp
-    src/engines/agi/id.cpp
-    src/engines/agi/inv.cpp
-    src/engines/agi/keyboard.cpp
-    src/engines/agi/loader_v1.cpp
-    src/engines/agi/loader_v2.cpp
-    src/engines/agi/loader_v3.cpp
-    src/engines/agi/logic.cpp
-    src/engines/agi/lzw.cpp
-    src/engines/agi/menu.cpp
-    src/engines/agi/motion.cpp
-    src/engines/agi/objects.cpp
-    src/engines/agi/op_cmd.cpp
-    src/engines/agi/op_dbg.cpp
-    src/engines/agi/op_test.cpp
-    src/engines/agi/opcodes.cpp
-    src/engines/agi/picture.cpp
-    src/engines/agi/preagi.cpp
-    src/engines/agi/preagi_mickey.cpp
-    src/engines/agi/preagi_troll.cpp
-    src/engines/agi/preagi_winnie.cpp
-    src/engines/agi/saveload.cpp
-    src/engines/agi/sound.cpp
-    src/engines/agi/sound_2gs.cpp
-    src/engines/agi/sound_coco3.cpp
-    src/engines/agi/sound_midi.cpp
-    src/engines/agi/sound_pcjr.cpp
-    src/engines/agi/sound_sarien.cpp
-    src/engines/agi/sprite.cpp
-    src/engines/agi/text.cpp
-    src/engines/agi/view.cpp
-    src/engines/agi/wagparser.cpp
-    src/engines/agi/words.cpp
-)
-
-# Gob (Gobliins) Engine sources
-set(GOB_ENGINE_SOURCES
-    src/engines/gob/anifile.cpp
-    src/engines/gob/aniobject.cpp
-    src/engines/gob/backbuffer.cpp
-    src/engines/gob/cheater.cpp
-    src/engines/gob/cheater_geisha.cpp
-    src/engines/gob/cmpfile.cpp
-    src/engines/gob/console.cpp
-    src/engines/gob/databases.cpp
-    src/engines/gob/dataio.cpp
-    src/engines/gob/dbase.cpp
-    src/engines/gob/decfile.cpp
-    src/engines/gob/demos/batplayer.cpp
-    src/engines/gob/demos/demoplayer.cpp
-    src/engines/gob/demos/scnplayer.cpp
-    src/engines/gob/detection/detection.cpp
-    src/engines/gob/draw.cpp
-    src/engines/gob/draw_bargon.cpp
-    src/engines/gob/draw_fascin.cpp
-    src/engines/gob/draw_playtoons.cpp
-    src/engines/gob/draw_v1.cpp
-    src/engines/gob/draw_v2.cpp
-    src/engines/gob/expression.cpp
-    src/engines/gob/game.cpp
-    src/engines/gob/global.cpp
-    src/engines/gob/gob.cpp
-    src/engines/gob/goblin.cpp
-    src/engines/gob/goblin_v1.cpp
-    src/engines/gob/goblin_v2.cpp
-    src/engines/gob/goblin_v3.cpp
-    src/engines/gob/goblin_v4.cpp
-    src/engines/gob/hotspots.cpp
-    src/engines/gob/iniconfig.cpp
-    src/engines/gob/init.cpp
-    src/engines/gob/init_fascin.cpp
-    src/engines/gob/init_geisha.cpp
-    src/engines/gob/init_v1.cpp
-    src/engines/gob/init_v2.cpp
-    src/engines/gob/init_v3.cpp
-    src/engines/gob/init_v4.cpp
-    src/engines/gob/init_v6.cpp
-    src/engines/gob/init_v7.cpp
-    src/engines/gob/inter.cpp
-    src/engines/gob/inter_bargon.cpp
-    src/engines/gob/inter_fascin.cpp
-    src/engines/gob/inter_geisha.cpp
-    src/engines/gob/inter_inca2.cpp
-    src/engines/gob/inter_littlered.cpp
-    src/engines/gob/inter_playtoons.cpp
-    src/engines/gob/inter_v1.cpp
-    src/engines/gob/inter_v2.cpp
-    src/engines/gob/inter_v3.cpp
-    src/engines/gob/inter_v4.cpp
-    src/engines/gob/inter_v5.cpp
-    src/engines/gob/inter_v6.cpp
-    src/engines/gob/inter_v7.cpp
-    src/engines/gob/map.cpp
-    src/engines/gob/map_v1.cpp
-    src/engines/gob/map_v2.cpp
-    src/engines/gob/minigames/geisha/diving.cpp
-    src/engines/gob/minigames/geisha/evilfish.cpp
-    src/engines/gob/minigames/geisha/meter.cpp
-    src/engines/gob/minigames/geisha/mouth.cpp
-    src/engines/gob/minigames/geisha/oko.cpp
-    src/engines/gob/minigames/geisha/penetration.cpp
-    src/engines/gob/minigames/geisha/submarine.cpp
-    src/engines/gob/mult.cpp
-    src/engines/gob/mult_v1.cpp
-    src/engines/gob/mult_v2.cpp
-    src/engines/gob/palanim.cpp
-    src/engines/gob/pregob/gctfile.cpp
-    src/engines/gob/pregob/onceupon/abracadabra.cpp
-    src/engines/gob/pregob/onceupon/babayaga.cpp
-    src/engines/gob/pregob/onceupon/chargenchild.cpp
-    src/engines/gob/pregob/onceupon/onceupon.cpp
-    src/engines/gob/pregob/onceupon/parents.cpp
-    src/engines/gob/pregob/onceupon/stork.cpp
-    src/engines/gob/pregob/onceupon/title.cpp
-    src/engines/gob/pregob/pregob.cpp
-    src/engines/gob/pregob/seqfile.cpp
-    src/engines/gob/pregob/txtfile.cpp
-    src/engines/gob/resources.cpp
-    src/engines/gob/rxyfile.cpp
-    src/engines/gob/save/saveconverter.cpp
-    src/engines/gob/save/saveconverter_v2.cpp
-    src/engines/gob/save/saveconverter_v3.cpp
-    src/engines/gob/save/saveconverter_v4.cpp
-    src/engines/gob/save/savefile.cpp
-    src/engines/gob/save/savehandler.cpp
-    src/engines/gob/save/saveload.cpp
-    src/engines/gob/save/saveload_ajworld.cpp
-    src/engines/gob/save/saveload_fascin.cpp
-    src/engines/gob/save/saveload_geisha.cpp
-    src/engines/gob/save/saveload_inca2.cpp
-    src/engines/gob/save/saveload_playtoons.cpp
-    src/engines/gob/save/saveload_v2.cpp
-    src/engines/gob/save/saveload_v3.cpp
-    src/engines/gob/save/saveload_v4.cpp
-    src/engines/gob/save/saveload_v6.cpp
-    src/engines/gob/save/saveload_v7.cpp
-    src/engines/gob/scenery.cpp
-    src/engines/gob/scenery_v1.cpp
-    src/engines/gob/scenery_v2.cpp
-    src/engines/gob/script.cpp
-    src/engines/gob/sound/adlib.cpp
-    src/engines/gob/sound/adlplayer.cpp
-    src/engines/gob/sound/bgatmosphere.cpp
-    src/engines/gob/sound/cdrom.cpp
-    src/engines/gob/sound/infogrames.cpp
-    src/engines/gob/sound/musplayer.cpp
-    src/engines/gob/sound/pcspeaker.cpp
-    src/engines/gob/sound/protracker.cpp
-    src/engines/gob/sound/sound.cpp
-    src/engines/gob/sound/soundblaster.cpp
-    src/engines/gob/sound/sounddesc.cpp
-    src/engines/gob/sound/soundmixer.cpp
-    src/engines/gob/surface.cpp
-    src/engines/gob/totfile.cpp
-    src/engines/gob/util.cpp
-    src/engines/gob/variables.cpp
-    src/engines/gob/video.cpp
-    src/engines/gob/video_v1.cpp
-    src/engines/gob/video_v2.cpp
-    src/engines/gob/video_v6.cpp
-    src/engines/gob/videoplayer.cpp
-)
-
-# Kyrandia Engine sources
-set(KYRA_ENGINE_SOURCES
-    src/engines/kyra/detection.cpp
-    src/engines/kyra/debugger.cpp
-    src/engines/kyra/gui.cpp
-    src/engines/kyra/resource.cpp
-    src/engines/kyra/resource_intern.cpp
-    src/engines/kyra/saveload.cpp
-    src/engines/kyra/screen.cpp
-    src/engines/kyra/script.cpp
-    src/engines/kyra/sound.cpp
-    src/engines/kyra/sound_adlib.cpp
-    src/engines/kyra/sound_digital.cpp
-    src/engines/kyra/sound_midi.cpp
-    src/engines/kyra/sound_pcspk.cpp
-    src/engines/kyra/sprites.cpp
-    src/engines/kyra/staticres.cpp
-    src/engines/kyra/text.cpp
-    src/engines/kyra/timer.cpp
-    src/engines/kyra/util.cpp
-    src/engines/kyra/wsamovie.cpp
-    src/engines/kyra/vqa.cpp
-    src/engines/kyra/seqplayer.cpp
-    src/engines/kyra/animator_tim.cpp
-    src/engines/kyra/script_tim.cpp
-    # Kyrandia 1
-    src/engines/kyra/kyra_v1.cpp
-    src/engines/kyra/kyra_lok.cpp
-    src/engines/kyra/animator_lok.cpp
-    src/engines/kyra/gui_v1.cpp
-    src/engines/kyra/gui_lok.cpp
-    src/engines/kyra/items_lok.cpp
-    src/engines/kyra/saveload_lok.cpp
-    src/engines/kyra/scene_lok.cpp
-    src/engines/kyra/scene_v1.cpp
-    src/engines/kyra/screen_lok.cpp
-    src/engines/kyra/script_lok.cpp
-    src/engines/kyra/script_v1.cpp
-    src/engines/kyra/sequences_lok.cpp
-    src/engines/kyra/sound_lok.cpp
-    src/engines/kyra/text_lok.cpp
-    src/engines/kyra/timer_lok.cpp
-    # Kyrandia 2
-    src/engines/kyra/kyra_v2.cpp
-    src/engines/kyra/kyra_hof.cpp
-    src/engines/kyra/animator_hof.cpp
-    src/engines/kyra/animator_v2.cpp
-    src/engines/kyra/gui_hof.cpp
-    src/engines/kyra/gui_v2.cpp
-    src/engines/kyra/items_hof.cpp
-    src/engines/kyra/items_v2.cpp
-    src/engines/kyra/saveload_hof.cpp
-    src/engines/kyra/scene_hof.cpp
-    src/engines/kyra/scene_v2.cpp
-    src/engines/kyra/screen_hof.cpp
-    src/engines/kyra/screen_v2.cpp
-    src/engines/kyra/script_hof.cpp
-    src/engines/kyra/script_v2.cpp
-    src/engines/kyra/sequences_hof.cpp
-    src/engines/kyra/sequences_v2.cpp
-    src/engines/kyra/text_hof.cpp
-    src/engines/kyra/timer_hof.cpp
-    # Kyrandia 3
-    src/engines/kyra/kyra_mr.cpp
-    src/engines/kyra/animator_mr.cpp
-    src/engines/kyra/gui_mr.cpp
-    src/engines/kyra/items_mr.cpp
-    src/engines/kyra/saveload_mr.cpp
-    src/engines/kyra/scene_mr.cpp
-    src/engines/kyra/screen_mr.cpp
-    src/engines/kyra/script_mr.cpp
-    src/engines/kyra/sequences_mr.cpp
-    src/engines/kyra/text_mr.cpp
-    src/engines/kyra/timer_mr.cpp
-    src/engines/kyra/sound_amiga.cpp
-    src/engines/kyra/sound_towns.cpp
-)
-
-# SCI Engine sources (Sierra SCI0 / SCI1 / SCI1.1 — no SCI32, no video)
-set(SCI_ENGINE_SOURCES
-    src/engines/sci/console.cpp
-    src/engines/sci/decompressor.cpp
-    src/engines/sci/detection.cpp
-    src/engines/sci/event.cpp
-    src/engines/sci/resource.cpp
-    src/engines/sci/resource_audio.cpp
-    src/engines/sci/sci.cpp
-    src/engines/sci/util.cpp
-    # engine/*
-    src/engines/sci/engine/features.cpp
-    src/engines/sci/engine/file.cpp
-    src/engines/sci/engine/gc.cpp
-    src/engines/sci/engine/kernel.cpp
-    src/engines/sci/engine/kevent.cpp
-    src/engines/sci/engine/kfile.cpp
-    src/engines/sci/engine/kgraphics.cpp
-    src/engines/sci/engine/klists.cpp
-    src/engines/sci/engine/kmath.cpp
-    src/engines/sci/engine/kmenu.cpp
-    src/engines/sci/engine/kmisc.cpp
-    src/engines/sci/engine/kmovement.cpp
-    src/engines/sci/engine/kparse.cpp
-    src/engines/sci/engine/kpathing.cpp
-    src/engines/sci/engine/kscripts.cpp
-    src/engines/sci/engine/ksound.cpp
-    src/engines/sci/engine/kstring.cpp
-    src/engines/sci/engine/kvideo.cpp
-    src/engines/sci/engine/message.cpp
-    src/engines/sci/engine/object.cpp
-    src/engines/sci/engine/savegame.cpp
-    src/engines/sci/engine/script.cpp
-    src/engines/sci/engine/scriptdebug.cpp
-    src/engines/sci/engine/script_patches.cpp
-    src/engines/sci/engine/selector.cpp
-    src/engines/sci/engine/seg_manager.cpp
-    src/engines/sci/engine/segment.cpp
-    src/engines/sci/engine/state.cpp
-    src/engines/sci/engine/static_selectors.cpp
-    src/engines/sci/engine/vm.cpp
-    src/engines/sci/engine/vm_types.cpp
-    src/engines/sci/engine/workarounds.cpp
-    # graphics/* (SCI16 only)
-    src/engines/sci/graphics/animate.cpp
-    src/engines/sci/graphics/cache.cpp
-    src/engines/sci/graphics/compare.cpp
-    src/engines/sci/graphics/controls16.cpp
-    src/engines/sci/graphics/coordadjuster.cpp
-    src/engines/sci/graphics/cursor.cpp
-    src/engines/sci/graphics/font.cpp
-    src/engines/sci/graphics/fontsjis.cpp
-    src/engines/sci/graphics/maciconbar.cpp
-    src/engines/sci/graphics/menu.cpp
-    src/engines/sci/graphics/paint.cpp
-    src/engines/sci/graphics/paint16.cpp
-    src/engines/sci/graphics/palette.cpp
-    src/engines/sci/graphics/picture.cpp
-    src/engines/sci/graphics/portrait.cpp
-    src/engines/sci/graphics/ports.cpp
-    src/engines/sci/graphics/screen.cpp
-    src/engines/sci/graphics/text16.cpp
-    src/engines/sci/graphics/transitions.cpp
-    src/engines/sci/graphics/view.cpp
-    # parser/*
-    src/engines/sci/parser/grammar.cpp
-    src/engines/sci/parser/said.cpp
-    src/engines/sci/parser/vocabulary.cpp
-    # sound/*
-    src/engines/sci/sound/audio.cpp
-    src/engines/sci/sound/midiparser_sci.cpp
-    src/engines/sci/sound/music.cpp
-    src/engines/sci/sound/soundcmd.cpp
-    src/engines/sci/sound/drivers/adlib.cpp
-    src/engines/sci/sound/drivers/amigamac.cpp
-    src/engines/sci/sound/drivers/cms.cpp
-    src/engines/sci/sound/drivers/fb01.cpp
-    src/engines/sci/sound/drivers/fmtowns.cpp
-    src/engines/sci/sound/drivers/midi.cpp
-    src/engines/sci/sound/drivers/pcjr.cpp
-    # video/* (SEQ only — Robot decoder is SCI32)
-    src/engines/sci/video/seq_decoder.cpp
-)
-
-# SCUMM Engine sources (core v0-v6)
-set(SCUMM_ENGINE_SOURCES
-    src/engines/scumm/detection.cpp
-    src/engines/scumm/scumm.cpp
-    src/engines/scumm/actor.cpp
-    src/engines/scumm/akos.cpp
-    src/engines/scumm/base-costume.cpp
-    src/engines/scumm/bomp.cpp
-    src/engines/scumm/boxes.cpp
-    src/engines/scumm/camera.cpp
-    src/engines/scumm/cdda.cpp
-    src/engines/scumm/charset.cpp
-    src/engines/scumm/charset-fontdata.cpp
-    src/engines/scumm/costume.cpp
-    src/engines/scumm/cursor.cpp
-    src/engines/scumm/debugger.cpp
-    src/engines/scumm/dialogs.cpp
-    src/engines/scumm/file.cpp
-    src/engines/scumm/file_nes.cpp
-    src/engines/scumm/gfx.cpp
-    src/engines/scumm/gfx_towns.cpp
-    src/engines/scumm/help.cpp
-    src/engines/scumm/input.cpp
-    src/engines/scumm/midiparser_ro.cpp
-    src/engines/scumm/nut_renderer.cpp
-    src/engines/scumm/object.cpp
-    src/engines/scumm/palette.cpp
-    src/engines/scumm/resource.cpp
-    src/engines/scumm/resource_v2.cpp
-    src/engines/scumm/resource_v3.cpp
-    src/engines/scumm/resource_v4.cpp
-    src/engines/scumm/room.cpp
-    src/engines/scumm/saveload.cpp
-    src/engines/scumm/script.cpp
-    src/engines/scumm/script_v0.cpp
-    src/engines/scumm/script_v2.cpp
-    src/engines/scumm/script_v3.cpp
-    src/engines/scumm/script_v4.cpp
-    src/engines/scumm/script_v5.cpp
-    src/engines/scumm/script_v6.cpp
-    src/engines/scumm/sound.cpp
-    src/engines/scumm/string.cpp
-    src/engines/scumm/usage_bits.cpp
-    src/engines/scumm/util.cpp
-    src/engines/scumm/vars.cpp
-    src/engines/scumm/verbs.cpp
-    # iMUSE (classic MIDI-based, used by v5-v6)
-    src/engines/scumm/imuse/imuse.cpp
-    src/engines/scumm/imuse/imuse_part.cpp
-    src/engines/scumm/imuse/imuse_player.cpp
-    src/engines/scumm/imuse/instrument.cpp
-    src/engines/scumm/imuse/mac_m68k.cpp
-    src/engines/scumm/imuse/pcspk.cpp
-    src/engines/scumm/imuse/sysex_samnmax.cpp
-    src/engines/scumm/imuse/sysex_scumm.cpp
-    # Players
-    src/engines/scumm/players/player_ad.cpp
-    src/engines/scumm/players/player_apple2.cpp
-    src/engines/scumm/players/player_mac.cpp
-    src/engines/scumm/players/player_mod.cpp
-    src/engines/scumm/players/player_nes.cpp
-    src/engines/scumm/players/player_pce.cpp
-    src/engines/scumm/players/player_sid.cpp
-    src/engines/scumm/players/player_towns.cpp
-    src/engines/scumm/players/player_v1.cpp
-    src/engines/scumm/players/player_v2.cpp
-    src/engines/scumm/players/player_v2a.cpp
-    src/engines/scumm/players/player_v2base.cpp
-    src/engines/scumm/players/player_v2cms.cpp
-    src/engines/scumm/players/player_v3a.cpp
-    src/engines/scumm/players/player_v3m.cpp
-    src/engines/scumm/players/player_v4a.cpp
-    src/engines/scumm/players/player_v5m.cpp
-    # HE engine files (required by v6/v7 inheritance chain)
-    src/engines/scumm/he/sound_he.cpp
-    src/engines/scumm/he/resource_he.cpp
-    src/engines/scumm/he/script_v60he.cpp
-    src/engines/scumm/he/script_v70he.cpp
-    src/engines/scumm/he/palette_he.cpp
-    src/engines/scumm/he/floodfill_he.cpp
-    src/engines/scumm/he/animation_he.cpp
-    src/engines/scumm/he/sprite_he.cpp
-    src/engines/scumm/he/wiz_he.cpp
-    src/engines/scumm/he/logic_he.cpp
-    src/engines/scumm/he/cup_player_he.cpp
-    src/engines/scumm/he/script_v71he.cpp
-    src/engines/scumm/he/script_v72he.cpp
-    src/engines/scumm/he/script_v80he.cpp
-    src/engines/scumm/he/script_v90he.cpp
-    src/engines/scumm/he/script_v100he.cpp
-)
-
-# SCUMM v7/v8 sources (Full Throttle, The Dig, COMI)
-set(SCUMM_7_8_SOURCES
-    src/engines/scumm/script_v8.cpp
-    # iMUSE Digital (v7/v8 audio)
-    src/engines/scumm/imuse_digi/dimuse.cpp
-    src/engines/scumm/imuse_digi/dimuse_bndmgr.cpp
-    src/engines/scumm/imuse_digi/dimuse_codecs.cpp
-    src/engines/scumm/imuse_digi/dimuse_music.cpp
-    src/engines/scumm/imuse_digi/dimuse_script.cpp
-    src/engines/scumm/imuse_digi/dimuse_sndmgr.cpp
-    src/engines/scumm/imuse_digi/dimuse_tables.cpp
-    src/engines/scumm/imuse_digi/dimuse_track.cpp
-    # SMUSH video player
-    src/engines/scumm/smush/channel.cpp
-    src/engines/scumm/smush/codec1.cpp
-    src/engines/scumm/smush/codec37.cpp
-    src/engines/scumm/smush/codec47.cpp
-    src/engines/scumm/smush/imuse_channel.cpp
-    src/engines/scumm/smush/saud_channel.cpp
-    src/engines/scumm/smush/smush_font.cpp
-    src/engines/scumm/smush/smush_mixer.cpp
-    src/engines/scumm/smush/smush_player.cpp
-    # INSANE (action sequences)
-    src/engines/scumm/insane/insane.cpp
-    src/engines/scumm/insane/insane_ben.cpp
-    src/engines/scumm/insane/insane_enemy.cpp
-    src/engines/scumm/insane/insane_iact.cpp
-    src/engines/scumm/insane/insane_scenes.cpp
-)
-
-# ScummVM Backends
-set(BACKEND_SOURCES
-    src/backends/base-backend.cpp
-    src/backends/fs/abstract-fs.cpp
-    src/backends/fs/rp2350/rp2350-fs.cpp
-    src/backends/fs/rp2350/rp2350-fs-factory.cpp
-    src/backends/saves/default/default-saves.cpp
-    src/backends/saves/savefile.cpp
-    src/common/zlib.cpp
-    src/audio/midiparser_xmidi.cpp
-    src/audio/decoders/voc.cpp
-    src/audio/softsynth/fmtowns_pc98/towns_audio.cpp
-    src/audio/softsynth/fmtowns_pc98/towns_euphony.cpp
-    src/audio/softsynth/fmtowns_pc98/towns_pc98_driver.cpp
-    src/audio/softsynth/fmtowns_pc98/towns_pc98_fmsynth.cpp
-    src/audio/mods/maxtrax.cpp
-    src/graphics/thumbnail.cpp
-    src/graphics/scaler/thumbnail_intern.cpp
-    src/graphics/sjis.cpp
-    src/backends/events/default/default-events.cpp
-    src/backends/timer/default/default-timer.cpp
-    src/backends/platform/rp2350/rp2350-minimal.cpp
-    src/backends/platform/rp2350/rp2350-system.cpp
-)
-
-# Main executable
-add_executable(frank-quest
-    src/main.c
+# the platform: frank-sdk underneath, the launcher and the menus on top
+set(FQ_PLATFORM_SOURCES
+    src/platform/fq_main.cpp
+    src/platform/fq_heap.c
+    src/platform/fq_lock.c
+    src/platform/fq_video.c
+    src/platform/fq_sound.c
+    src/platform/fq_input.c
+    src/platform/fq_cfg.c
+    src/platform/fq_shot.c
+    src/ui/font6x8.c
+    src/ui/fui_video.c
+    src/ui/fui_gfx.c
+    src/ui/fui_input.c
+    src/ui/fui_shell.c
+    src/ui/fui_menu.cpp
     src/frank_quest_main.cpp
-    src/frank_quest_selector.cpp
-    src/frank_quest_welcome.cpp
-    src/frank_quest_new.cpp
+    src/frank_quest_games.cpp
     src/frank_quest_fs.c
-    src/frank_quest_sbrk.c
+)
+
+add_executable(frank-quest
+    ${FQ_PLATFORM_SOURCES}
     ${COMMON_SOURCES}
     ${GRAPHICS_SOURCES}
     ${GUI_SOURCES}
@@ -780,141 +183,69 @@ add_executable(frank-quest
 target_include_directories(frank-quest PRIVATE
     src
     src/engines
-    src/fatfs
-    drivers
-    drivers/sdcard
-    drivers/ps2
-    drivers/ps2/kbd
-    drivers/audio
+    src/platform
+    src/ui
 )
 
-# ScummVM include paths - src is the root for all ScummVM headers
-# Headers use paths like "common/system.h", "backends/base-backend.h", etc.
+# Code the video interrupt or core 1's loop runs must stay in SRAM: no calls
+# to newlib's memcpy/memset from loops GCC recognises.
+set_source_files_properties(src/platform/fq_video.c src/platform/fq_sound.c
+    PROPERTIES COMPILE_OPTIONS "-fno-tree-loop-distribute-patterns")
 
 target_compile_definitions(frank-quest PRIVATE
-    BOARD_${BOARD_VARIANT}
-    CPU_CLOCK_MHZ=${CPU_SPEED}
-    CPU_VOLTAGE=${CPU_VOLTAGE}
-    PSRAM_MAX_FREQ_MHZ=${PSRAM_SPEED}
-    FLASH_MAX_FREQ_MHZ=${FLASH_SPEED}
-    CABAL_PSRAM_SIZE_BYTES=8388608
-    CABAL_VERSION="${CABAL_VERSION}"
+    FRANK_CPU_MHZ=${FQ_CPU_MHZ}
+    FRANK_VREG=${FQ_VREG}
+    FQ_VERSION="${FQ_VERSION}"
+    CABAL_VERSION="${FQ_VERSION}"
+    FQ_BOARD_ID="${FRANK_BOARD}"
+    FQ_BOARD_NAME="${FRANK_BOARD_NAME}"
+    FRANK_OWN_HEAP=1        # src/platform/fq_heap.c: a game heap wiped when a game ends
+    PICO_MALLOC_PANIC=0
+    PICO_HEAP_SIZE=0
+    FRANK_CONSOLE_LINE=256
+    FRANK_VIDEO_NO_HIRES=1  # 320x240 only: no 640x480 line buffers
+    PSXV_MAX_W=640
+    FRANK_AUDIO_RING=2048
+    SDCARD_CLK_FAST_MHZ=42
+    $<$<STREQUAL:${FRANK_USB_HOST},pio>:PIO_USB_EP_POOL_CNT=12>
+    $<$<STREQUAL:${FRANK_VIDEO_OUT},hdmi>:FQ_AUDIO_DEFAULT_HDMI=1>
 
-    # Screen configuration
+    # Screen
     CABAL_SCREEN_WIDTH=320
     CABAL_SCREEN_HEIGHT=200
-    CABAL_HDMI_HEIGHT=240
 
-    # I2S Audio configuration
-    PICO_AUDIO_I2S_PIO=1
-    PICO_AUDIO_I2S_STATE_MACHINE=2
-    PICO_AUDIO_I2S_DMA_IRQ=1
+    # Game engines
+    ENABLE_AGI=1
+    ENABLE_GOB=1
+    ENABLE_SCI=1
+    ENABLE_KYRA=1
+    ENABLE_SCUMM=1
+    ENABLE_SCUMM_7_8=1
 
-    # Game engines to enable
-    ENABLE_AGI=1          # Sierra AGI games
-    ENABLE_GOB=1          # Gobliins games
-    ENABLE_SCI=1          # Sierra SCI0/SCI1/SCI1.1 games (no SCI32)
-    ENABLE_KYRA=1         # Legend of Kyrandia games
-    ENABLE_SCUMM=1        # LucasArts SCUMM v0-v6 (MI1/MI2/DOTT/Sam&Max/FOA/LOOM/etc)
-    ENABLE_SCUMM_7_8=1    # SCUMM v7 (Full Throttle); v8 not tested
-
-    # Memory optimization flags
     CABAL_LOW_MEMORY=1
-    PICO_MALLOC_PANIC=0
-    SKIP_PICO_MALLOC=1
-
-    # Platform identification
     PICO_ON_DEVICE=1
     __RP2350__=1
-
-    # Use standard stdint.h types
     CABAL_HAVE_STDINT_H=1
-
-    # ScummVM feature flags for embedded
     DISABLE_GUI=1
     DISABLE_DEFAULT_AUDIOCD_MANAGER=1
-
-    # Use minimal audio for embedded (only PC speaker/PCjr)
     CABAL_MINIMAL_AUDIO=1
 )
-
-# Set peripheral pins based on board variant
-if(BOARD_VARIANT STREQUAL "M1")
-    target_compile_definitions(frank-quest PRIVATE
-        # I2S Audio
-        PICO_AUDIO_I2S_DATA_PIN=26
-        PICO_AUDIO_I2S_CLOCK_PIN_BASE=27
-        # SD Card
-        SDCARD_PIN_SPI0_CS=5
-        SDCARD_PIN_SPI0_SCK=2
-        SDCARD_PIN_SPI0_MOSI=3
-        SDCARD_PIN_SPI0_MISO=4
-    )
-elseif(BOARD_VARIANT STREQUAL "M2")
-    target_compile_definitions(frank-quest PRIVATE
-        # I2S Audio
-        PICO_AUDIO_I2S_DATA_PIN=9
-        PICO_AUDIO_I2S_CLOCK_PIN_BASE=10
-        # SD Card
-        SDCARD_PIN_SPI0_CS=5
-        SDCARD_PIN_SPI0_SCK=6
-        SDCARD_PIN_SPI0_MOSI=7
-        SDCARD_PIN_SPI0_MISO=4
-    )
-endif()
-
+target_compile_options(frank-quest PRIVATE -Wno-psabi)
 
 target_link_libraries(frank-quest
-    pico_stdlib
-    pico_multicore
-    hardware_spi
-    hardware_dma
-    hardware_pio
-    hardware_pwm
-    hardware_irq
-    hardware_flash
-    hardware_watchdog
-    fatfs
-    sdcard
-    ps2_driver
-    ps2kbd
-    drivers
-)
-
-# Add custom I2S audio driver
-include(${CMAKE_CURRENT_LIST_DIR}/drivers/audio/CMakeLists.txt)
-target_compile_definitions(frank-quest PRIVATE USE_I2S_AUDIO=1)
-
-# USB HID configuration
-if(USB_HID_ENABLED)
-    message(STATUS "USB HID enabled: Using UART for stdio")
-    target_link_libraries(frank-quest usbhid)
-    target_compile_definitions(frank-quest PRIVATE USB_HID_ENABLED=1)
-    pico_enable_stdio_usb(frank-quest 0)
-    pico_enable_stdio_uart(frank-quest 1)
-else()
-    message(STATUS "USB Serial Console enabled for debug")
-    pico_enable_stdio_usb(frank-quest 1)
-    pico_enable_stdio_uart(frank-quest 0)
+    pico_stdlib pico_multicore pico_sync hardware_dma hardware_flash hardware_watchdog
+    frank_video frank_audio frank_storage frank_input)
+frank_firmware(frank-quest NAME ${FQ_IMAGE})
+# a 32 KB main stack (frank-sdk's): the deepest use measured is under 8 KB (~C stack~)
+frank_linker_script(frank-quest STACK_KB 32)
+# The sound mix's hot code in SRAM: core 1 runs it from its loop, and from
+# flash it fought core 0 (the engine) for the 16 KB XIP cache. The MAME OPL
+# emulator (every AdLib game), the rate converters, the mixer: about 22 KB.
+set(_fq_ld ${CMAKE_CURRENT_BINARY_DIR}/frank-quest_memmap_frank.ld)
+file(READ ${_fq_ld} _fq_ld_text)
+option(FQ_MIXER_IN_SRAM "The sound mix's hot code in SRAM" ON)
+if(FQ_MIXER_IN_SRAM)
+string(REPLACE "*(EXCLUDE_FILE(*libgcc.a:_udivmoddi4.o" "*(EXCLUDE_FILE(*mame.cpp.o *rate.cpp.o *mixer.cpp.o *libgcc.a:_udivmoddi4.o"
+    _fq_ld_text "${_fq_ld_text}")
 endif()
-
-# Use custom linker script with 64KB stack (instead of default 4KB in SCRATCH_Y)
-# This is required for the GOB engine's deep call chains
-pico_set_linker_script(frank-quest ${CMAKE_CURRENT_LIST_DIR}/linker/memmap_frank_quest.ld)
-
-pico_add_extra_outputs(frank-quest)
-
-# Print memory usage estimate
-message(STATUS "")
-message(STATUS "Memory Budget:")
-message(STATUS "  SRAM: ~520KB total")
-message(STATUS "    - Double framebuffer: ~154KB (320x240x2)")
-message(STATUS "    - Main stack: 64KB (custom linker script)")
-message(STATUS "    - DMA/Code/BSS: ~302KB")
-message(STATUS "    - SCRATCH_X: 4KB (Core 1 stack)")
-message(STATUS "    - SCRATCH_Y: 4KB (DMA buffers)")
-message(STATUS "  PSRAM: 8MB total")
-message(STATUS "    - Scratch buffers: 512KB")
-message(STATUS "    - Game zone: 3.5MB")
-message(STATUS "    - Temp/Audio: 4MB")
-message(STATUS "")
+file(WRITE ${_fq_ld} "${_fq_ld_text}")

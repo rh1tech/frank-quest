@@ -135,6 +135,11 @@ CabalFsResult cabal_remove(const char *path);
 // Free memory allocated by cabal_file_read_all
 void cabal_fs_free(void *ptr);
 
+// The lock every FatFs call holds (both cores read files): for FatFs used
+// directly (the settings file, the console's ls)
+void fq_fs_lock(void);
+void fq_fs_unlock(void);
+
 #ifdef __cplusplus
 }
 #endif

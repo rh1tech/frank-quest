@@ -7,17 +7,19 @@
  * Derived from Cabal (https://github.com/project-cabal/cabal).
  * SPDX-License-Identifier: GPL-2.0-or-later
  *
- * Main entry point for RP2350; initializes the ScummVM-compatible
- * OSystem and runs the game.
+ * The games: each engine's launcher, and the loop round them: the game
+ * list, the game, then every trace of it gone (ScummVM's singletons, the
+ * OSystem, the game's heap) and the list again, without a reboot.
  */
 
 #include "backends/platform/rp2350/rp2350-system.h"
-#include "backends/platform/rp2350/rp2350-minimal.h"
 #include "frank_quest_fs.h"
-#include "frank_quest_selector.h"
+#include "frank_quest_games.h"
 
 extern "C" {
-#include "psram_allocator.h"
+#include "fq_platform.h"
+#include "fui.h"
+#include "frank/platform.h"
 }
 
 #include "common/system.h"
@@ -84,95 +86,13 @@ struct KYRAGameDescription {
 // Global OSystem instance (declared in common/system.h)
 extern OSystem *g_system;
 
-// List files in a directory using cabal_fs
-static void listDirectory(const char *path) {
-    printf("Contents of %s:\n", path);
-
-    CabalDir *dir = cabal_dir_open(path);
-    if (!dir) {
-        printf("  (cannot open directory)\n");
-        return;
-    }
-
-    CabalDirEntry entry;
-    int count = 0;
-    while (cabal_dir_read(dir, &entry)) {
-        if (entry.isDirectory) {
-            printf("  [DIR]  %s\n", entry.name);
-        } else {
-            printf("  %6lu %s\n", (unsigned long)entry.size, entry.name);
-        }
-        count++;
-    }
-    cabal_dir_close(dir);
-
-    if (count == 0) {
-        printf("  (empty)\n");
-    }
-    printf("\n");
-}
-
-// Test pattern using OSystem API
-static void drawTestPatternOSystem(void) {
-    printf("Drawing test pattern via OSystem...\n");
-
-    // Set up a test palette
-    byte palette[256 * 3];
-    memset(palette, 0, sizeof(palette));
-
-    // SMPTE color bars
-    // 0 = Black
-    palette[0] = 0; palette[1] = 0; palette[2] = 0;
-    // 1 = Red
-    palette[3] = 255; palette[4] = 0; palette[5] = 0;
-    // 2 = Green
-    palette[6] = 0; palette[7] = 255; palette[8] = 0;
-    // 3 = Blue
-    palette[9] = 0; palette[10] = 0; palette[11] = 255;
-    // 4 = Yellow
-    palette[12] = 255; palette[13] = 255; palette[14] = 0;
-    // 5 = Cyan
-    palette[15] = 0; palette[16] = 255; palette[17] = 255;
-    // 6 = Magenta
-    palette[18] = 255; palette[19] = 0; palette[20] = 255;
-    // 7 = White
-    palette[21] = 255; palette[22] = 255; palette[23] = 255;
-
-    PaletteManager *pal = g_system->getPaletteManager();
-    if (pal) {
-        pal->setPalette(palette, 0, 256);
-    }
-
-    // Draw color bars
-    Graphics::Surface *screen = g_system->lockScreen();
-    if (screen && screen->getPixels()) {
-        int width = screen->getWidth();
-        int height = screen->getHeight();
-        int barWidth = width / 8;
-
-        for (int y = 0; y < height; y++) {
-            for (int x = 0; x < width; x++) {
-                int bar = x / barWidth;
-                byte color;
-                switch (bar) {
-                    case 0: color = 7; break;  // White
-                    case 1: color = 4; break;  // Yellow
-                    case 2: color = 5; break;  // Cyan
-                    case 3: color = 2; break;  // Green
-                    case 4: color = 6; break;  // Magenta
-                    case 5: color = 1; break;  // Red
-                    case 6: color = 3; break;  // Blue
-                    default: color = 0; break; // Black
-                }
-                byte *pixel = (byte *)screen->getBasePtr(x, y);
-                *pixel = color;
-            }
-        }
-    }
-    g_system->unlockScreen();
-    g_system->updateScreen();
-
-    printf("Test pattern displayed.\n");
+// The game's ScummVM target, from its folder ("/quest/dott" -> "quest-dott"):
+// the saves are named after it (quest-dott.s01), one set per game.
+static const char *gameDomain(const char *gamePath) {
+    static char domain[48];
+    const char *slash = strrchr(gamePath, '/');
+    snprintf(domain, sizeof(domain), "quest-%s", slash ? slash + 1 : gamePath);
+    return domain;
 }
 
 // Detect which Gobliiins game version is present
@@ -262,12 +182,12 @@ static bool launchGOBGameWithVersion(const char *gamePath, int gobVersion) {
 
     // Set up the game path in config manager
     ConfMan.set("path", gamePath);
-    ConfMan.setActiveDomain("quest-gob");
+    ConfMan.setActiveDomain(gameDomain(gamePath));
 
     // Set default audio/config values that Engine::syncSoundSettings() expects
-    ConfMan.setInt("music_volume", 192);
-    ConfMan.setInt("sfx_volume", 192);
-    ConfMan.setInt("speech_volume", 192);
+    ConfMan.setInt("music_volume", fq_cfg.music);
+    ConfMan.setInt("sfx_volume", fq_cfg.sfx);
+    ConfMan.setInt("speech_volume", fq_cfg.speech);
     ConfMan.setBool("mute", false);
     ConfMan.setBool("speech_mute", false);
     ConfMan.setBool("sfx_mute", false);
@@ -283,8 +203,8 @@ static bool launchGOBGameWithVersion(const char *gamePath, int gobVersion) {
     ConfMan.setBool("enable_gs", false);
     ConfMan.setBool("multi_midi", false);
     ConfMan.setInt("midi_gain", 100);
-    ConfMan.setBool("subtitles", true);
-    ConfMan.setInt("talkspeed", 60);
+    ConfMan.setBool("subtitles", fq_cfg.subtitles != 0);
+    ConfMan.setInt("talkspeed", fq_cfg.talkspeed);
 
     // GOB-specific settings
     ConfMan.setBool("copy_protection", false);  // Skip copy protection
@@ -380,12 +300,12 @@ static bool launchAGIGame(const char *gamePath) {
 
     // Set up the game path in config manager
     ConfMan.set("path", gamePath);
-    ConfMan.setActiveDomain("quest-agi");
+    ConfMan.setActiveDomain(gameDomain(gamePath));
 
     // Set default audio/config values that Engine::syncSoundSettings() expects
-    ConfMan.setInt("music_volume", 192);
-    ConfMan.setInt("sfx_volume", 192);
-    ConfMan.setInt("speech_volume", 192);
+    ConfMan.setInt("music_volume", fq_cfg.music);
+    ConfMan.setInt("sfx_volume", fq_cfg.sfx);
+    ConfMan.setInt("speech_volume", fq_cfg.speech);
     ConfMan.setBool("mute", false);
     ConfMan.setBool("speech_mute", false);
     ConfMan.setInt("autosave_period", 0);  // Disable autosave on embedded
@@ -399,8 +319,8 @@ static bool launchAGIGame(const char *gamePath) {
     ConfMan.setBool("enable_gs", false);
     ConfMan.setBool("multi_midi", false);
     ConfMan.setInt("midi_gain", 100);
-    ConfMan.setBool("subtitles", true);
-    ConfMan.setInt("talkspeed", 60);
+    ConfMan.setBool("subtitles", fq_cfg.subtitles != 0);
+    ConfMan.setInt("talkspeed", fq_cfg.talkspeed);
 
     // Load all plugins (engine and music) before creating the engine
     printf("AGI: Loading plugins...\n");
@@ -460,117 +380,6 @@ static bool launchAGIGame(const char *gamePath) {
     return (err.getCode() == Common::kNoError);
 }
 
-// Event loop using OSystem API
-static void eventLoopOSystem(void) {
-    printf("Entering event loop. Move mouse, press keys to test input.\n");
-    printf("Press ESC to exit.\n");
-
-    bool running = true;
-    int frameCount = 0;
-    uint32 lastTick = g_system->getMillis();
-
-    g_system->showMouse(true);
-
-    Common::EventManager *eventMan = g_system->getEventManager();
-
-    while (running) {
-        Common::Event event;
-
-        // Poll events directly from OSystem_RP2350 since EventManager may not be set up
-        OSystem_RP2350 *rp2350sys = static_cast<OSystem_RP2350 *>(g_system);
-        while (rp2350sys->pollEvent(event)) {
-            switch (event.type) {
-                case Common::EVENT_KEYDOWN:
-                    printf("Key down: %d (0x%02x)\n", event.kbd.keycode, event.kbd.keycode);
-                    if (event.kbd.keycode == Common::KEYCODE_ESCAPE) {
-                        running = false;
-                    }
-                    break;
-
-                case Common::EVENT_KEYUP:
-                    printf("Key up: %d\n", event.kbd.keycode);
-                    break;
-
-                case Common::EVENT_MOUSEMOVE:
-                    if (frameCount % 30 == 0) {
-                        printf("Mouse: %d, %d\n", event.mouse.x, event.mouse.y);
-                    }
-                    break;
-
-                case Common::EVENT_LBUTTONDOWN:
-                    printf("Left button down at %d, %d\n", event.mouse.x, event.mouse.y);
-                    break;
-
-                case Common::EVENT_LBUTTONUP:
-                    printf("Left button up\n");
-                    break;
-
-                case Common::EVENT_RBUTTONDOWN:
-                    printf("Right button down at %d, %d\n", event.mouse.x, event.mouse.y);
-                    break;
-
-                case Common::EVENT_RBUTTONUP:
-                    printf("Right button up\n");
-                    break;
-
-                case Common::EVENT_QUIT:
-                    running = false;
-                    break;
-
-                default:
-                    break;
-            }
-        }
-
-        // Update screen
-        g_system->updateScreen();
-
-        // Frame timing
-        frameCount++;
-        uint32 now = g_system->getMillis();
-        if (now - lastTick >= 1000) {
-            printf("FPS: %d\n", frameCount);
-            frameCount = 0;
-            lastTick = now;
-        }
-
-        // Small delay to prevent busy loop (~60 FPS target)
-        g_system->delayMillis(16);
-    }
-}
-
-// Called from main.c after hardware init
-extern "C" void cabal_init(void) {
-    printf("Cabal: Initializing OSystem backend...\n");
-
-    // Create and initialize the OSystem
-    g_system = new OSystem_RP2350();
-    g_system->initBackend();
-
-    // Initialize graphics (320x200 for classic games)
-    g_system->initSize(320, 200, nullptr);
-
-    // Initialize filesystem (SD card via FatFS).
-    printf("FRANK Quest: Initializing filesystem...\n");
-    CabalFsResult fsResult = cabal_fs_init();
-    if (fsResult == CABAL_FS_OK) {
-        printf("FRANK Quest: Filesystem ready.\n");
-
-        if (cabal_path_exists("/quest")) {
-            listDirectory("/quest");
-        } else {
-            printf("Note: /quest directory not found on SD card.\n");
-        }
-    } else {
-        printf("FRANK Quest: Filesystem init failed (error=%d)\n", fsResult);
-    }
-
-    // Create save directory (must be after filesystem init).
-    cabal_mkdir("/quest/saves");
-
-    printf("FRANK Quest: System ready.\n");
-}
-
 // Kyrandia game launcher
 // gameId: 0 = Kyrandia 1 (Legend of Kyrandia), 1 = Kyrandia 2 (Hand of Fate).
 static bool launchKyrandiaGame(const char *gamePath, int gameId) {
@@ -579,12 +388,12 @@ static bool launchKyrandiaGame(const char *gamePath, int gameId) {
            gamePath);
 
     ConfMan.set("path", gamePath);
-    ConfMan.setActiveDomain("quest-kyra");
+    ConfMan.setActiveDomain(gameDomain(gamePath));
 
     // Audio/config defaults
-    ConfMan.setInt("music_volume", 192);
-    ConfMan.setInt("sfx_volume", 192);
-    ConfMan.setInt("speech_volume", 192);
+    ConfMan.setInt("music_volume", fq_cfg.music);
+    ConfMan.setInt("sfx_volume", fq_cfg.sfx);
+    ConfMan.setInt("speech_volume", fq_cfg.speech);
     ConfMan.setBool("mute", false);
     ConfMan.setBool("speech_mute", false);
     ConfMan.setBool("sfx_mute", false);
@@ -595,8 +404,8 @@ static bool launchKyrandiaGame(const char *gamePath, int gameId) {
     ConfMan.set("gm_device", "null");
     ConfMan.set("mt32_device", "null");
     ConfMan.setBool("native_mt32", false);
-    ConfMan.setBool("subtitles", true);
-    ConfMan.setInt("talkspeed", 60);
+    ConfMan.setBool("subtitles", fq_cfg.subtitles != 0);
+    ConfMan.setInt("talkspeed", fq_cfg.talkspeed);
     ConfMan.set("language", "en");
     ConfMan.set("gfx_mode", "normal");
     ConfMan.setBool("aspect_ratio", false);
@@ -709,11 +518,11 @@ static bool launchSciGame(const char *gamePath, const char *gameIdStr) {
            gameIdStr ? gameIdStr : "(auto)");
 
     ConfMan.set("path", gamePath);
-    ConfMan.setActiveDomain("quest-sci");
+    ConfMan.setActiveDomain(gameDomain(gamePath));
 
-    ConfMan.setInt("music_volume", 192);
-    ConfMan.setInt("sfx_volume", 192);
-    ConfMan.setInt("speech_volume", 192);
+    ConfMan.setInt("music_volume", fq_cfg.music);
+    ConfMan.setInt("sfx_volume", fq_cfg.sfx);
+    ConfMan.setInt("speech_volume", fq_cfg.speech);
     ConfMan.setBool("mute", false);
     ConfMan.setBool("speech_mute", false);
     ConfMan.setBool("sfx_mute", false);
@@ -727,8 +536,8 @@ static bool launchSciGame(const char *gamePath, const char *gameIdStr) {
     ConfMan.setBool("enable_gs", false);
     ConfMan.setBool("multi_midi", false);
     ConfMan.setInt("midi_gain", 100);
-    ConfMan.setBool("subtitles", true);
-    ConfMan.setInt("talkspeed", 60);
+    ConfMan.setBool("subtitles", fq_cfg.subtitles != 0);
+    ConfMan.setInt("talkspeed", fq_cfg.talkspeed);
     ConfMan.set("language", "en");
     ConfMan.set("gfx_mode", "normal");
     ConfMan.setBool("aspect_ratio", false);
@@ -868,11 +677,11 @@ static bool launchScummGame(const char *gamePath) {
            info->gameid, info->version, info->gameid, gamePath);
 
     ConfMan.set("path", gamePath);
-    ConfMan.setActiveDomain("quest-scumm");
+    ConfMan.setActiveDomain(gameDomain(gamePath));
 
-    ConfMan.setInt("music_volume", 192);
-    ConfMan.setInt("sfx_volume", 192);
-    ConfMan.setInt("speech_volume", 192);
+    ConfMan.setInt("music_volume", fq_cfg.music);
+    ConfMan.setInt("sfx_volume", fq_cfg.sfx);
+    ConfMan.setInt("speech_volume", fq_cfg.speech);
     ConfMan.setBool("mute", false);
     ConfMan.setBool("speech_mute", false);
     ConfMan.setBool("sfx_mute", false);
@@ -886,8 +695,8 @@ static bool launchScummGame(const char *gamePath) {
     ConfMan.setBool("enable_gs", false);
     ConfMan.setBool("multi_midi", false);
     ConfMan.setInt("midi_gain", 100);
-    ConfMan.setBool("subtitles", true);
-    ConfMan.setInt("talkspeed", 60);
+    ConfMan.setBool("subtitles", fq_cfg.subtitles != 0);
+    ConfMan.setInt("talkspeed", fq_cfg.talkspeed);
     ConfMan.set("language", "en");
     ConfMan.set("gfx_mode", "normal");
     ConfMan.setBool("aspect_ratio", false);
@@ -995,12 +804,12 @@ static bool launchScummGame(const char *gamePath) {
     return (err.getCode() == Common::kNoError);
 }
 
-// Minimum ConfMan defaults every engine expects to exist. The
-// per-launcher functions below override some of these, but the
-// EVENT_QUIT handler in backends/events/default-events.cpp reads
-// keys (like confirm_exit) whose absence triggers an I_Error panic
-// — so any key the engine loop itself consumes has to be set here
-// regardless of which launcher runs next.
+
+// Minimum ConfMan defaults every engine expects to exist. The per-launcher
+// functions override some of these, but the EVENT_QUIT handler in
+// backends/events/default-events.cpp reads keys (like confirm_exit) whose
+// absence triggers an error, so every key the engine loop itself consumes
+// is set here, whichever launcher runs next.
 static void registerConfManDefaults() {
     ConfMan.registerDefault("confirm_exit",                    false);
     ConfMan.registerDefault("autosave_period",                 0);
@@ -1009,11 +818,11 @@ static void registerConfManDefaults() {
     ConfMan.registerDefault("music_mute",                      false);
     ConfMan.registerDefault("sfx_mute",                        false);
     ConfMan.registerDefault("speech_mute",                     false);
-    ConfMan.registerDefault("music_volume",                    192);
-    ConfMan.registerDefault("sfx_volume",                      192);
-    ConfMan.registerDefault("speech_volume",                   192);
-    ConfMan.registerDefault("subtitles",                       true);
-    ConfMan.registerDefault("talkspeed",                       60);
+    ConfMan.registerDefault("music_volume",                    fq_cfg.music);
+    ConfMan.registerDefault("sfx_volume",                      fq_cfg.sfx);
+    ConfMan.registerDefault("speech_volume",                   fq_cfg.speech);
+    ConfMan.registerDefault("subtitles",                       fq_cfg.subtitles != 0);
+    ConfMan.registerDefault("talkspeed",                       fq_cfg.talkspeed);
     ConfMan.registerDefault("midi_gain",                       100);
     ConfMan.registerDefault("native_mt32",                     false);
     ConfMan.registerDefault("enable_gs",                       false);
@@ -1030,16 +839,13 @@ static void registerConfManDefaults() {
     ConfMan.registerDefault("render_mode",                     "");
 }
 
-// Dispatch a QuestGame to the engine launcher it belongs to. Returns
-// true if the engine reported success; false means the engine refused
-// to start (bad files, unsupported variant, etc.).
+// Dispatch a QuestGame to the engine launcher it belongs to. Returns true
+// if the engine reported success.
 static bool dispatchGame(const QuestGame &g) {
     switch (g.engine) {
     case QuestEngine::Scumm:
         return launchScummGame(g.dirPath);
     case QuestEngine::Sci:
-        // SCI detector ids mirror the launchSciGame fallback probe; pass
-        // NULL so detectSciGameId() runs against the directory name.
         return launchSciGame(g.dirPath, nullptr);
     case QuestEngine::Kyra:
         return launchKyrandiaGame(g.dirPath, (int)g.engineSubtype);
@@ -1052,22 +858,9 @@ static bool dispatchGame(const QuestGame &g) {
     return false;
 }
 
-// Last-selected cursor index across selector re-entries. No reboot
-// happens between selector iterations (in-process teardown), so this
-// stays a plain global — scratch-register persistence is not needed.
-static int g_lastSelectorIndex = 0;
-
-// External flag from rp2350-minimal.cpp — cleared on session boundaries
-// so a stale CAD press (modifier still held in the state machine)
-// doesn't fire immediately after reinit.
-extern "C" void frank_quest_cad_clear(void);
-
-// PS/2 input ring buffer flush.
-extern "C" void ps2kbd_flush(void);
-
-// ScummVM singleton teardown. Mirrors the destroy sequence at the end
-// of scummvm_main() in src/base/main.cpp so we leave the engine state
-// in the same shape a fresh boot would.
+// ScummVM singleton teardown: the destroy sequence at the end of
+// scummvm_main() in src/base/main.cpp, so the next game starts from the
+// shape a fresh boot has.
 #include "base/plugins.h"
 #include "common/debug-channels.h"
 #include "common/memorypool.h"
@@ -1078,21 +871,14 @@ extern "C" void ps2kbd_flush(void);
 #include "backends/fs/rp2350/rp2350-fs-factory.h"
 
 // Common::String's refcount memory pool is a file-static global in
-// src/common/str.cpp that's heap-allocated on first use and never
-// freed (the file's own comment flags this: "FIXME: This is never
-// freed right now"). The pool lives in the PSRAM mspace we wipe on
-// each return-to-selector, so the dangling pointer segfaults inside
-// allocChunk() the next time a String is constructed. Reach into the
-// global and reset it before psram_reset() nukes its backing memory.
+// src/common/str.cpp, allocated on first use and never freed; it lives in
+// the game's heap, which goes when the game ends.
 namespace Common {
 extern MemoryPool *g_refCountPool;
 }
 
 static void teardownSingletons() {
-    if (g_system) {
-        g_system->getEventManager()->resetRTL();
-    }
-
+    if (g_system) g_system->getEventManager()->resetRTL();
     PluginManager::instance().unloadAllPlugins();
     PluginManager::destroy();
     Common::ConfigManager::destroy();
@@ -1100,13 +886,8 @@ static void teardownSingletons() {
     Common::SearchManager::destroy();
     MusicManager::destroy();
     EngineManager::destroy();
-
-    // Reset graphics/audio helper singletons that lazy-allocate into
-    // PSRAM. Skipping any of these leaves the template's static
-    // _singleton pointer dangling after psram_reset() and the next
-    // game's first instance() silently returns freed memory.
-    // FontManager and CoroutineScheduler have no DECLARE_SINGLETON in
-    // this build's link closure, so they don't need teardown here.
+    // the helper singletons that allocate lazily into the game's heap: each
+    // static _singleton pointer would dangle once the heap is made anew
     Graphics::CursorManager::destroy();
     Graphics::YUVToRGBManager::destroy();
     Audio::PCSpeakerFactoryManager::destroy();
@@ -1115,124 +896,101 @@ static void teardownSingletons() {
 #endif
 }
 
-// Main game loop - called from main.c
-extern "C" int cabal_main(void) {
-    printf("FRANK Quest: Starting with OSystem backend...\n");
+static const char *s_gameTitle;
 
-    // Seed ConfMan so the engine's default event loop finds every
-    // key it reads unconditionally (confirm_exit etc.). Must be
-    // re-registered on every selector iteration because ConfMan is
-    // torn down along with the other singletons below.
+extern "C" const char *fq_game_title(void) {
+    return s_gameTitle;
+}
+
+// The OSystem and ScummVM's settings for one game, in the game's heap.
+// frank-sdk's crumbs: where a hang happened, reported by safe mode
+enum { CRUMB_LAUNCHER = 1, CRUMB_SESSION, CRUMB_GAME, CRUMB_TEARDOWN, CRUMB_OSYSTEM, CRUMB_HEAP };
+
+static void sessionBegin() {
+    frank_crumb(CRUMB_SESSION, 0);
+    fq_heap_session(true);
+    g_system = new OSystem_RP2350();
+    g_system->initBackend();
+    g_system->initSize(320, 200, nullptr);
     registerConfManDefaults();
+}
 
-    // Splash screen at cold boot. Auto-advances after 10 s; any key
-    // dismisses it immediately. cabal_main() only runs once per
-    // power-on — the return-to-selector path loops inside the while
-    // below and doesn't re-enter here — so no guard needed.
-    frank_quest_show_welcome(10000);
+// Every trace of the game gone: the singletons, the OSystem, then the whole
+// heap of the game; the SD card's handles the game left open closed.
+static void sessionEnd() {
+    frank_crumb(CRUMB_TEARDOWN, 0);
+    teardownSingletons();
+    frank_crumb(CRUMB_OSYSTEM, 0);
+    delete static_cast<OSystem_RP2350 *>(g_system);
+    g_system = nullptr;
+    Common::g_refCountPool = nullptr;
+    RP2350FilesystemFactory::destroy();
+    frank_crumb(CRUMB_HEAP, 0);
+    fq_heap_game_reset();
+    cabal_fs_session_reset();
+    fq_input_flush();
+}
 
-    // Outer loop: selector → game → teardown → back to selector.
-    // HDMI stays locked across the loop because the framebuffer lives
-    // in a persistent PSRAM slot (psram_get_framebuffer) that isn't
-    // touched by psram_reset(), and we never reinitialize the HDMI
-    // hardware — only OSystem + singletons + mspace get rebuilt.
-    while (true) {
-        // Scan /quest on SD card for games. Lives in static storage
-        // so it doesn't burn mspace — scan happens before the first
-        // engine alloc and wouldn't survive the reset anyway.
-        static QuestGame games[64];
-        int count = frank_quest_scan_games(games, 64);
-        printf("FRANK Quest: %d game(s) detected under /quest\n", count);
+static QuestGame s_games[64];
+static fui_game_t s_list[64];
+static int s_count, s_cur = -1, s_next = -1;
 
-        int selected = frank_quest_run_selector(games, count,
-                                                g_lastSelectorIndex);
+// F11 over a running game (rp2350-system.cpp): the list over the paused
+// game. -1: back to the game (Esc, or the same game chosen); else the game
+// to start instead, which the caller quits the running one for.
+extern "C" int fq_game_list_in_game(void) {
+    if (s_count <= 0) return -1;
+    const int sel = fui_launcher(s_list, s_count, s_cur, true);
+    if (sel < 0 || sel == s_cur) return -1;
+    s_next = sel;
+    return sel;
+}
 
-        if (selected < 0 || selected >= count) {
-            printf("FRANK Quest: no game selected; idling.\n");
-            while (true) g_system->delayMillis(100);
+// The game list, after the welcome screen; and again after every game.
+extern "C" void frank_quest_run(void) {
+    cabal_mkdir("/quest/saves");
+    int sel = 0;
+    bool first = true;
+    for (;;) {
+        const int count = frank_quest_scan_games(s_games, 64);
+        printf("FRANK Quest: %d game(s) under /quest\n", count);
+        if (count == 0) {
+            fui_error("NO GAMES FOUND", "Copy each game to its own folder", "under /quest on the SD card");
+            continue;
         }
-
-        g_lastSelectorIndex = selected;
-
-        const QuestGame &g = games[selected];
-        printf("FRANK Quest: launching %s (engine=%d path=%s)\n",
-               g.displayName, (int)g.engine, g.dirPath);
-
-        // Show a "Loading <game>..." window before the engine grabs
-        // the frame. Plugin load + resource parsing takes a few
-        // seconds; without this the HDMI output just sits on the
-        // selector frame and the device looks frozen.
-        frank_quest_show_loading(g);
-
-        if (dispatchGame(g)) {
-            printf("FRANK Quest: game completed cleanly.\n");
+        for (int i = 0; i < count; i++) {
+            s_list[i].name = s_games[i].displayName;
+            s_list[i].tag = frank_quest_engine_tag(s_games[i].engine);
+            s_list[i].dir = s_games[i].dirPath;
+            if (first && fq_cfg.last_game[0] && !strcmp(s_games[i].dirPath, fq_cfg.last_game)) sel = i;
+        }
+        first = false;
+        s_count = count;
+        if (s_next >= 0 && s_next < count) {   // chosen from F11's list over the last game
+            sel = s_next;
+            fui_loading(s_list[sel].name);
         } else {
-            printf("FRANK Quest: game dispatch failed.\n");
+            frank_crumb(CRUMB_LAUNCHER, 0);
+            sel = fui_launcher(s_list, count, sel, false);
         }
+        s_next = -1;
+        s_cur = sel;
+        frank_boot_ok();   // the launcher was up: this boot counts as good
 
-        // Engine has returned — either naturally (ChainGamesMan empty,
-        // game finished) or via Ctrl+Alt+Del → EVENT_QUIT. Tear down
-        // every bit of state it touched: singletons first, then the
-        // OSystem, then the entire PSRAM mspace. HDMI scanout stays
-        // pointed at the persistent framebuffer slot throughout.
-        printf("FRANK Quest: tearing down engine state...\n");
-        teardownSingletons();
-
-        // OSystem's destructor is protected, but we own the concrete
-        // OSystem_RP2350 subtype and its destructor is public. Cast
-        // down before deleting.
-        delete static_cast<OSystem_RP2350 *>(g_system);
-        g_system = nullptr;
-
-        // Null stale global pointers that reference mspace memory
-        // ABOUT to be freed. The String refcount pool is allocated
-        // lazily by Common::String and never released; the global
-        // pointer in str.cpp would dangle after psram_reset() and
-        // crash on the next String construction. A fresh pool is
-        // allocated on demand the next time a String is built.
-        Common::g_refCountPool = nullptr;
-
-        // Same fix for every Common::Singleton<T> we touch. The
-        // template's static _singleton pointer lives in BSS and
-        // caches a heap-allocated instance (makeInstance() does
-        // `new T()` which routes to PSRAM). Leave it pointing into
-        // the about-to-be-wiped mspace and the next instance() call
-        // silently reads garbage through the stale vtable — that's
-        // why FSNode::exists() returned false on the second engine
-        // launch without crashing: the factory-object memory had
-        // been partially reused and makeFileNodePath() dispatched
-        // into nonsense. destroy() runs the destructor and nulls
-        // the static for us.
-        RP2350FilesystemFactory::destroy();
-
-        // Wipe the mspace — every engine allocation is freed in one
-        // step. The framebuffer sits outside the mspace so HDMI keeps
-        // displaying the last rendered frame during this wipe.
-        psram_reset();
-
-        // Close any SD file/dir handles left dangling by the engine
-        // (graceful exit paths close them, but CAD is a cold cut).
-        cabal_fs_session_reset();
-
-        // Clear the CAD modifier state machine so a residual "Ctrl
-        // still held" from the trigger event doesn't immediately
-        // refire the next time a modifier is pressed.
-        frank_quest_cad_clear();
-
-        // Drop any in-flight PS/2 keyboard events — the ring buffer
-        // itself lives in SRAM (survives psram_reset) but may hold
-        // events produced during the engine's own teardown that the
-        // selector shouldn't see (e.g. the Del keyup from CAD).
-        ps2kbd_flush();
-
-        // Rebuild OSystem for the next iteration of the selector.
-        // cabal_init() is idempotent — cabal_fs stays mounted, the
-        // HDMI buffer pointer is unchanged — so we just re-create
-        // the ScummVM backend.
-        cabal_init();
-
-        // ConfMan was just destroyed; seed it again with the keys
-        // the engine's EVENT_QUIT handler expects to find.
-        registerConfManDefaults();
+        const QuestGame &g = s_games[sel];
+        {   // also clears a new clock's trial mark: the launcher was up
+            snprintf(fq_cfg.last_game, sizeof(fq_cfg.last_game), "%s", g.dirPath);
+            fq_cfg_save();
+        }
+        printf("FRANK Quest: launching %s (engine=%d path=%s)\n", g.displayName, (int)g.engine, g.dirPath);
+        s_gameTitle = g.displayName;
+        sessionBegin();
+        frank_heap_report();
+        frank_crumb(CRUMB_GAME, (uint32_t)g.engine);
+        const bool ok = dispatchGame(g);
+        printf("FRANK Quest: game %s\n", ok ? "completed cleanly" : "dispatch failed");
+        frank_heap_report();
+        s_gameTitle = nullptr;
+        sessionEnd();
     }
 }

@@ -141,7 +141,7 @@ void Util::processInput(bool scroll) {
 				uint32_t now = time_us_32();
 				uint32_t click_generated = cabal_profile_get_last_click_time();
 				uint32_t latency = now - click_generated;
-				warning("PROFILE: Engine received CLICK, latency=%lu us (%.1f ms)", latency, latency/1000.0f);
+				debug(9, "PROFILE: Engine received CLICK, latency=%lu us (%.1f ms)", latency, latency/1000.0f);
 				g_engine_last_click_received = now;
 			}
 			break;
@@ -205,7 +205,7 @@ void Util::processInput(bool scroll) {
 	total_processInput_time += processInput_elapsed;
 	processInput_count++;
 	if (processInput_count >= 100) {
-		warning("PROFILE: processInput 100 calls took %lu us (avg %lu us), events=%d last",
+		debug(9, "PROFILE: processInput 100 calls took %lu us (avg %lu us), events=%d last",
 		        total_processInput_time, total_processInput_time/100, events_processed);
 		total_processInput_time = 0;
 		processInput_count = 0;
@@ -463,7 +463,7 @@ void Util::waitMouseRelease(char drawMouse) {
 
 	uint32_t wait_elapsed = time_us_32() - wait_start;
 	if (wait_loops > 0) {
-		warning("PROFILE: waitMouseRelease took %lu us (%d loops, %.1f ms)",
+		debug(9, "PROFILE: waitMouseRelease took %lu us (%d loops, %.1f ms)",
 		        wait_elapsed, wait_loops, wait_elapsed / 1000.0f);
 	}
 }

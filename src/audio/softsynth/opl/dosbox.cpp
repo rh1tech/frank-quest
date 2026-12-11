@@ -181,10 +181,12 @@ bool OPL::init() {
 }
 
 void OPL::reset() {
+	Common::StackLock chipLock(_chipMutex);   // FRANK Quest: the mixer generates on core 1
 	init();
 }
 
 void OPL::write(int port, int val) {
+	Common::StackLock chipLock(_chipMutex);   // FRANK Quest: the mixer generates on core 1
 	if (port&1) {
 		switch (_type) {
 		case Config::kOpl2:
@@ -229,6 +231,7 @@ void OPL::write(int port, int val) {
 }
 
 byte OPL::read(int port) {
+	Common::StackLock chipLock(_chipMutex);   // FRANK Quest: the mixer generates on core 1
 	switch (_type) {
 	case Config::kOpl2:
 		if (!(port & 1))
@@ -250,6 +253,7 @@ byte OPL::read(int port) {
 }
 
 void OPL::writeReg(int r, int v) {
+	Common::StackLock chipLock(_chipMutex);   // FRANK Quest: the mixer generates on core 1
 	int tempReg = 0;
 	switch (_type) {
 	case Config::kOpl2:
@@ -286,6 +290,7 @@ void OPL::writeReg(int r, int v) {
 }
 
 void OPL::dualWrite(uint8 index, uint8 reg, uint8 val) {
+	Common::StackLock chipLock(_chipMutex);   // FRANK Quest: the mixer generates on core 1
 	// Make sure you don't use opl3 features
 	// Don't allow write to disable opl3
 	if (reg == 5)

@@ -851,7 +851,7 @@ uint16 Hotspots::check(uint8 handleMouse, int16 delay, uint16 &id, uint16 &index
 
 					if ((key != 0) || (id != 0)) {
 						// Got a valid region
-						warning("PROFILE: VALID CLICK on hotspot id=%d, key=%d at t=%lu us",
+						debug(9, "PROFILE: VALID CLICK on hotspot id=%d, key=%d at t=%lu us",
 						        id, key, time_us_32());
 
 						if ( (handleMouse & 1) &&
@@ -872,7 +872,7 @@ uint16 Hotspots::check(uint8 handleMouse, int16 delay, uint16 &id, uint16 &index
 						static uint32_t last_miss_log = 0;
 						uint32_t now = time_us_32();
 						if (now - last_miss_log > 1000000) {  // Log once per second
-							warning("PROFILE: Click MISSED hotspot at t=%lu us", now);
+							debug(9, "PROFILE: Click MISSED hotspot at t=%lu us", now);
 							last_miss_log = now;
 						}
 					}
@@ -950,13 +950,13 @@ uint16 Hotspots::check(uint8 handleMouse, int16 delay, uint16 &id, uint16 &index
 		static uint32_t last_heartbeat = 0;
 		uint32_t now = time_us_32();
 		if (now - last_heartbeat > 2000000) {  // Every 2 seconds
-			warning("HEARTBEAT: check() loop alive, iteration %d", loop_count);
+			debug(9, "HEARTBEAT: check() loop alive, iteration %d", loop_count);
 			last_heartbeat = now;
 		}
 
 		// Report every 20 iterations
 		if (loop_count >= 20) {
-			warning("PROFILE check(): 20 loops: total=%lu us (avg %lu), hotspot=%lu, animate=%lu, scroll=%lu, checkkeys=%lu, click=%lu, delay=%lu",
+			debug(9, "PROFILE check(): 20 loops: total=%lu us (avg %lu), hotspot=%lu, animate=%lu, scroll=%lu, checkkeys=%lu, click=%lu, delay=%lu",
 			        total_loop_time, total_loop_time/20,
 			        total_hotspot_time, total_animate_time, total_scroll_time,
 			        total_checkkeys_time, total_click_time, total_delay_time);

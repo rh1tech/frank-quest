@@ -838,7 +838,7 @@ int16 Game::checkKeys(int16 *pMouseX, int16 *pMouseY,
 			uint32_t click_time = cabal_profile_get_last_click_time();
 			if (click_time > 0) {
 				uint32_t latency = now - click_time;
-				warning("PROFILE: checkKeys sees button, latency from click=%lu us (%.1f ms)",
+				debug(9, "PROFILE: checkKeys sees button, latency from click=%lu us (%.1f ms)",
 				        latency, latency/1000.0f);
 			}
 		}
@@ -850,7 +850,7 @@ int16 Game::checkKeys(int16 *pMouseX, int16 *pMouseY,
 	// PROFILING: Report checkKeys rate every second
 	uint32_t now = time_us_32();
 	if (now - g_last_checkKeys_report >= 1000000) {
-		warning("PROFILE: checkKeys called %lu times/sec", g_checkKeys_calls);
+		debug(9, "PROFILE: checkKeys called %lu times/sec", g_checkKeys_calls);
 		g_checkKeys_calls = 0;
 		g_last_checkKeys_report = now;
 	}
