@@ -34,6 +34,10 @@ static int frac_x, frac_y;               /* sub-pixel motion, 1/16 pixel */
 static uint8_t buttons;                  /* held: bit 0 left, 1 right, 2 middle */
 static uint8_t mods;                     /* FQ_MOD_* from the HID modifier byte */
 static bool any_key;
+static bool menu_on;                     /* the menus read the pads and the mouse themselves */
+static uint32_t held_keys[8];
+static int menu_dy, menu_wheel;
+static uint8_t menu_buttons;
 
 static void push(uint8_t type, uint8_t hid, uint16_t ascii) {
     if (qw - qr >= QLEN) return;
@@ -91,6 +95,8 @@ static void key(uint8_t hid, bool down) {
         if (down) mods |= bit;
         else mods &= (uint8_t)~bit;
     }
+    if (down) held_keys[hid >> 5] |= 1u << (hid & 31);
+    else held_keys[hid >> 5] &= ~(1u << (hid & 31));
     if (down) any_key = true;
     push(down ? FQ_EV_KEYDOWN : FQ_EV_KEYUP, hid, fq_hid_ascii(hid, mods));
 }
@@ -230,6 +236,42 @@ static void cmd_keys(const char *a) {
 
 /* ---- gamepads ---- */
 
+/* every pad there is */
+static uint32_t pads(void) {
+    uint32_t b = frank_input_pad(0) | frank_input_pad(1) | frank_input_pad_usb();
+#ifdef FRANK_HAS_NESPAD
+    b |= frank_input_pad_nes(0) | frank_input_pad_nes(1);
+#endif
+    return b;
+}
+
+void fq_input_menu(bool on) {
+    menu_on = on;
+    buttons = on ? 0 : menu_buttons;   /* one still held from the menu is no click in the game */
+    menu_dy = menu_wheel = 0;
+    if (on) menu_buttons = 0;
+}
+
+bool fq_input_held(uint8_t hid) { return held_keys[hid >> 5] >> (hid & 31) & 1; }
+
+uint32_t fq_input_pads(void) {
+    uint32_t p = pads();
+    int8_t ax[4];
+    frank_input_pad_axes(0, ax);
+    if (ax[1] < -64) p |= FRANK_PAD_UP;
+    if (ax[1] > 64) p |= FRANK_PAD_DOWN;
+    if (ax[0] < -64) p |= FRANK_PAD_LEFT;
+    if (ax[0] > 64) p |= FRANK_PAD_RIGHT;
+    return p;
+}
+
+void fq_input_menu_mouse(int *dy, int *wheel, uint8_t *b) {
+    *dy = menu_dy;
+    *wheel = menu_wheel;
+    *b = menu_buttons;
+    menu_dy = menu_wheel = 0;
+}
+
 static uint32_t pad_held;
 static const struct {
     uint32_t bit;
@@ -244,7 +286,11 @@ static const struct {
 };
 
 static void pad_poll(void) {
-    const uint32_t b = frank_input_pad(0);
+    uint32_t b = pads();
+    if (menu_on) {   /* what is held when they close does not act in the game */
+        pad_held = b;
+        return;
+    }
     const uint32_t changed = b ^ pad_held;
     for (unsigned i = 0; i < sizeof(pad_keys) / sizeof(pad_keys[0]); i++)
         if (changed & pad_keys[i].bit) key(pad_keys[i].hid, (b & pad_keys[i].bit) != 0);
@@ -268,6 +314,8 @@ static void pad_poll(void) {
     if (ax[1] > 16 || ax[1] < -16) dy += ax[1] * sp / 20;
     move(dx, dy);
 }
+
+void fq_input_tap(const char *hid) { cmd_tap(hid); }
 
 /* ---- the poll ---- */
 
@@ -296,12 +344,17 @@ void fq_input_poll(void) {
     int dx, dy, wheel;
     uint8_t b;
     if (frank_input_mouse(&dx, &dy, &wheel, &b)) {
-        const int sp = fq_cfg.mouse_speed > 0 ? fq_cfg.mouse_speed : 5;
-        /* frank_input: +y is up (PS/2 and USB alike) */
-        move(dx * sp * 16 / 8, -dy * sp * 16 / 8);
-        if (!click_polls) set_buttons(b & 7);
-        if (wheel > 0) push(FQ_EV_WHEELUP, 0, 0);
-        if (wheel < 0) push(FQ_EV_WHEELDOWN, 0, 0);
+        if (menu_on) {
+            menu_dy -= dy;   /* frank_input: +y is up (PS/2 and USB alike) */
+            menu_wheel += wheel;
+            menu_buttons = b & 7;
+        } else {
+            const int sp = fq_cfg.mouse_speed > 0 ? fq_cfg.mouse_speed : 5;
+            move(dx * sp * 16 / 8, -dy * sp * 16 / 8);
+            if (!click_polls) set_buttons(b & 7);
+            if (wheel > 0) push(FQ_EV_WHEELUP, 0, 0);
+            if (wheel < 0) push(FQ_EV_WHEELDOWN, 0, 0);
+        }
     }
     pad_poll();
 }
@@ -330,6 +383,13 @@ void fq_input_warp(int x, int y) {
     ptr_y = y;
     frac_x = frac_y = 0;
     clamp_ptr();
+}
+
+/* the pointer in the middle and an event that says so: ScummVM's event manager
+ * keeps a position of its own, 0,0 until the first one */
+void fq_input_center(void) {
+    fq_input_warp(bound_w / 2, bound_h / 2);
+    push(FQ_EV_MOUSEMOVE, 0, 0);
 }
 
 void fq_input_pointer(int *x, int *y) {

@@ -109,6 +109,8 @@ private:
 	SoundDesc _sounds[MAX_IMUSE_SOUNDS];
 
 	bool checkForProperHandle(SoundDesc *soundDesc);
+public:
+	bool usesResource(const byte *ptr) const;	// FRANK: a sound open on this resource
 	SoundDesc *allocSlot();
 	void prepareSound(byte *ptr, SoundDesc *sound);
 	void prepareSoundFromRMAP(Common::SeekableReadStream *file, SoundDesc *sound, int32 offset, int32 size);

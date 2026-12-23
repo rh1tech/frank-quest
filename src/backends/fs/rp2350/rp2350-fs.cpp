@@ -213,6 +213,7 @@ uint32 RP2350FileStream::read(void *dataPtr, uint32 dataSize) {
 			// Invalidate buffer since file position changed
 			_bufLen = 0;
 			_bufPos = 0;
+			_bufStart = cabal_file_tell((CabalFile *)_handle);	// FRANK: pos() counts from it
 			if ((uint32)bytesRead < dataSize)
 				_eos = true;
 			break;

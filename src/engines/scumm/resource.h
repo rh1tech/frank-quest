@@ -224,11 +224,14 @@ public:
 	void increaseResourceCounters();
 
 	void resourceStats();
+	void expireIdleSounds(uint32 size);	// FRANK: locked ones too (Curse of Monkey Island)
+	void expireAll();	// FRANK: everything not in use, before a video
 
 //protected:
 	bool validateResource(const char *str, ResType type, ResId idx) const;
 protected:
 	void expireResources(uint32 size);
+
 };
 
 } // End of namespace Scumm

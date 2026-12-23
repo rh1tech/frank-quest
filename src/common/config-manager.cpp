@@ -491,6 +491,8 @@ int ConfigManager::getInt(const String &key, const String &domName) const {
 
 bool ConfigManager::getBool(const String &key, const String &domName) const {
 	String value(get(key, domName));
+	if (value.empty())	// FRANK: set by nobody (no launcher here fills the engines' options in)
+		return false;
 	bool val;
 	if (parseBool(value, val))
 		return val;

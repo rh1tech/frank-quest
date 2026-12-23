@@ -27,9 +27,13 @@
 #include "scumm/bomp.h"
 #include "scumm/smush/codec47.h"
 
+// FRANK: the block copies run from SRAM
+extern "C" void *frank_sram_malloc(size_t n);
+#define HOT(name) __attribute__((noinline, section(".time_critical.codec47_" name)))
+
 namespace Scumm {
 
-#if defined(SCUMM_NEED_ALIGNMENT)
+#if defined(SCUMM_NEED_ALIGNMENT) && !defined(__ARM_FEATURE_UNALIGNED)
 
 #define COPY_4X1_LINE(dst, src)			\
 	do {					\
@@ -58,10 +62,7 @@ namespace Scumm {
 
 #define FILL_4X1_LINE(dst, val)			\
 	do {					\
-		(dst)[0] = val;	\
-		(dst)[1] = val;	\
-		(dst)[2] = val;	\
-		(dst)[3] = val;	\
+		*(uint32 *)(dst) = (val) * 0x01010101u;	\
 	} while (0)
 
 #define FILL_2X1_LINE(dst, val)			\
@@ -360,7 +361,7 @@ extern "C" void ARM_Smush_decode2(      byte  *dst,
                    _offset1,_offset2,_tableSmall)
 
 #else
-void Codec47Decoder::level3(byte *d_dst) {
+HOT("3") void Codec47Decoder::level3(byte *d_dst) {
 	int32 tmp;
 	byte code = *_d_src++;
 
@@ -387,7 +388,7 @@ void Codec47Decoder::level3(byte *d_dst) {
 	}
 }
 
-void Codec47Decoder::level2(byte *d_dst) {
+HOT("2") void Codec47Decoder::level2(byte *d_dst) {
 	int32 tmp;
 	byte code = *_d_src++;
 	int i;
@@ -443,7 +444,7 @@ void Codec47Decoder::level2(byte *d_dst) {
 	}
 }
 
-void Codec47Decoder::level1(byte *d_dst) {
+HOT("1") void Codec47Decoder::level1(byte *d_dst) {
 	int32 tmp, tmp2;
 	byte code = *_d_src++;
 	int i;
@@ -504,22 +505,24 @@ void Codec47Decoder::level1(byte *d_dst) {
 	}
 }
 
-void Codec47Decoder::decode2(byte *dst, const byte *src, int width, int height, const byte *param_ptr) {
+// The references are other frames only (_offset1, _offset2), so a band of 8
+// rows is made in SRAM and goes to the frame in PSRAM in one piece
+HOT("0") void Codec47Decoder::decode2(byte *dst, const byte *src, int width, int height, const byte *param_ptr) {
 	_d_src = src;
 	_paramPtr = param_ptr - 0xf8;
-	int bw = (width + 7) / 8;
-	int bh = (height + 7) / 8;
-	int next_line = width * 7;
+	const int bw = (width + 7) / 8;
 	_d_pitch = width;
-
-	do {
-		int tmp_bw = bw;
-		do {
-			level1(dst);
-			dst += 8;
-		} while (--tmp_bw);
-		dst += next_line;
-	} while (--bh);
+	for (int y = 0; y < height; y += 8) {
+		const int rows = MIN(8, height - y);
+		byte *out = _band ? _band : dst + y * width;
+		_offset1 = (_deltaBufs[1] + y * width) - out;
+		_offset2 = (_deltaBufs[0] + y * width) - out;
+		byte *d = out;
+		for (int x = 0; x < bw; x++, d += 8)
+			level1(d);
+		if (_band)
+			memcpy(dst + y * width, _band, rows * width);
+	}
 }
 #endif
 
@@ -527,6 +530,12 @@ Codec47Decoder::Codec47Decoder(int width, int height) {
 	_lastTableWidth = -1;
 	_width = width;
 	_height = height;
+	_frame = nullptr;
+	_table = (int16 *)frank_sram_malloc(256 * sizeof(int16));
+	_tableOwn = _table == nullptr;
+	if (_tableOwn)
+		_table = new int16[256];
+	_band = (byte *)frank_sram_malloc(width * 8 + 8);
 	_tableBig = (byte *)malloc(256 * 388);
 	_tableSmall = (byte *)malloc(256 * 128);
 	if ((_tableBig != NULL) && (_tableSmall != NULL)) {
@@ -543,6 +552,11 @@ Codec47Decoder::Codec47Decoder(int width, int height) {
 }
 
 Codec47Decoder::~Codec47Decoder() {
+	if (_tableOwn)
+		delete[] _table;
+	else
+		free(_table);
+	free(_band);
 	if (_tableBig) {
 		free(_tableBig);
 		_tableBig = NULL;
@@ -607,7 +621,9 @@ bool Codec47Decoder::decode(byte *dst, const byte *src) {
 		break;
 	}
 
-	memcpy(dst, _curBuf, _frameSize);
+	_frame = _curBuf;
+	if (dst)
+		memcpy(dst, _curBuf, _frameSize);
 
 	if (seq_nb == _prevSeqNb + 1) {
 		if (src[3] == 1) {

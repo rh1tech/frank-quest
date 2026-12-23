@@ -430,7 +430,11 @@ extern SciEngine *g_sci;
 /**
  * Convenience function to obtain the active SCI version.
  */
-SciVersion getSciVersion();
+extern SciVersion s_sciVersion;   // resource.cpp; read for every VM instruction
+static inline SciVersion getSciVersion() {
+	assert(s_sciVersion != SCI_VERSION_NONE);
+	return s_sciVersion;
+}
 
 /**
  * Same as above, but this version doesn't assert on unknown SCI versions.

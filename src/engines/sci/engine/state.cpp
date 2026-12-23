@@ -74,6 +74,7 @@ EngineState::EngineState(SegManager *segMan)
 	_virtualIndexFile(0),
 #endif
 	_dirseeker() {
+	execNodeReset();
 
 	reset(false);
 }

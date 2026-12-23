@@ -40,16 +40,16 @@ struct Detector {
 // directory names), then SCI, then Kyra/Gob/AGI.
 const Detector kDetectors[] = {
 	// --- SCUMM v4 ---
-	{"mi1",      "000.LFL",       "Monkey Island 1 (VGA floppy)",     QuestEngine::Scumm, 0, "mi1"},
-	{"mi1ega",   "000.LFL",       "Monkey Island 1 (EGA floppy)",     QuestEngine::Scumm, 0, "mi1ega"},
-	{"loom",     "000.LFL",       "Loom (VGA)",                       QuestEngine::Scumm, 0, "loom"},
+	{"mi1",      "000.LFL",       "Monkey Island",     QuestEngine::Scumm, 0, "mi1"},
+	{"mi1ega",   "000.LFL",       "Monkey Island (EGA)",     QuestEngine::Scumm, 0, "mi1ega"},
+	{"loom",     "000.LFL",       "Loom",                       QuestEngine::Scumm, 0, "loom"},
 	// --- SCUMM v5 ---
-	{"mi1cd",    "monkey.000",    "Monkey Island 1 (CD talkie)",      QuestEngine::Scumm, 0, "mi1cd"},
-	{"monkey",   "monkey.000",    "Monkey Island 1 (CD talkie)",      QuestEngine::Scumm, 0, "monkey"},
+	{"mi1cd",    "monkey.000",    "Monkey Island (CD)",      QuestEngine::Scumm, 0, "mi1cd"},
+	{"monkey",   "monkey.000",    "Monkey Island (CD)",      QuestEngine::Scumm, 0, "monkey"},
 	{"mi2",      "monkey2.000",   "Monkey Island 2: LeChuck's Revenge",QuestEngine::Scumm, 0, "mi2"},
 	{"monkey2",  "monkey2.000",   "Monkey Island 2: LeChuck's Revenge",QuestEngine::Scumm, 0, "monkey2"},
-	{"atlantis", "atlantis.000",  "Indiana Jones and the Fate of Atlantis", QuestEngine::Scumm, 0, "atlantis"},
-	{"indy4",    "atlantis.000",  "Indiana Jones and the Fate of Atlantis", QuestEngine::Scumm, 0, "indy4"},
+	{"atlantis", "atlantis.000",  "Indiana Jones: Fate of Atlantis", QuestEngine::Scumm, 0, "atlantis"},
+	{"indy4",    "atlantis.000",  "Indiana Jones: Fate of Atlantis", QuestEngine::Scumm, 0, "indy4"},
 	// --- SCUMM v6 ---
 	{"dott",     "tentacle.000",  "Day of the Tentacle",              QuestEngine::Scumm, 0, "dott"},
 	{"tentacle", "tentacle.000",  "Day of the Tentacle",              QuestEngine::Scumm, 0, "tentacle"},
@@ -76,7 +76,7 @@ const Detector kDetectors[] = {
 	{"pq1",      NULL, "Police Quest I",                 QuestEngine::Sci, 0, "pq1"},
 	{"pq2",      NULL, "Police Quest II",                QuestEngine::Sci, 0, "pq2"},
 	{"pq3",      NULL, "Police Quest III",               QuestEngine::Sci, 0, "pq3"},
-	{"qfg1vga",  NULL, "Quest for Glory I (VGA)",        QuestEngine::Sci, 0, "qfg1vga"},
+	{"qfg1vga",  NULL, "Quest for Glory I",        QuestEngine::Sci, 0, "qfg1vga"},
 	{"qfg1",     NULL, "Quest for Glory I",              QuestEngine::Sci, 0, "qfg1"},
 	{"qfg2",     NULL, "Quest for Glory II",             QuestEngine::Sci, 0, "qfg2"},
 	{"qfg3",     NULL, "Quest for Glory III",            QuestEngine::Sci, 0, "qfg3"},
@@ -96,19 +96,19 @@ const Detector kDetectors[] = {
 	{"camelot",    NULL, "Conquests of Camelot",         QuestEngine::Sci, 0, "camelot"},
 
 	// --- Kyra ---
-	{"kyra2",       NULL, "Legend of Kyrandia 2: Hand of Fate",   QuestEngine::Kyra, 1, ""},
-	{"kyr2",        NULL, "Legend of Kyrandia 2: Hand of Fate",   QuestEngine::Kyra, 1, ""},
-	{"kyrandia2",   NULL, "Legend of Kyrandia 2: Hand of Fate",   QuestEngine::Kyra, 1, ""},
-	{"handoffate",  NULL, "Legend of Kyrandia 2: Hand of Fate",   QuestEngine::Kyra, 1, ""},
-	{"kyra1",       NULL, "Legend of Kyrandia 1",                 QuestEngine::Kyra, 0, ""},
-	{"kyr1",        NULL, "Legend of Kyrandia 1",                 QuestEngine::Kyra, 0, ""},
-	{"kyrandia",    NULL, "Legend of Kyrandia 1",                 QuestEngine::Kyra, 0, ""},
+	{"kyra2",       NULL, "Kyrandia 2: Hand of Fate",   QuestEngine::Kyra, 1, ""},
+	{"kyr2",        NULL, "Kyrandia 2: Hand of Fate",   QuestEngine::Kyra, 1, ""},
+	{"kyrandia2",   NULL, "Kyrandia 2: Hand of Fate",   QuestEngine::Kyra, 1, ""},
+	{"handoffate",  NULL, "Kyrandia 2: Hand of Fate",   QuestEngine::Kyra, 1, ""},
+	{"kyra1",       NULL, "Legend of Kyrandia",                 QuestEngine::Kyra, 0, ""},
+	{"kyr1",        NULL, "Legend of Kyrandia",                 QuestEngine::Kyra, 0, ""},
+	{"kyrandia",    NULL, "Legend of Kyrandia",                 QuestEngine::Kyra, 0, ""},
 
 	// --- Gobliiins ---
 	{"gob1",  NULL, "Gobliiins",     QuestEngine::Gob, 1, ""},
 	{"gob2",  NULL, "Gobliins 2",    QuestEngine::Gob, 2, ""},
 	{"gob3",  NULL, "Goblins 3",     QuestEngine::Gob, 3, ""},
-	{"gob",   NULL, "Gobliiins (auto-detect)", QuestEngine::Gob, 0, ""},
+	{"gob",   NULL, "Gobliiins", QuestEngine::Gob, 0, ""},
 
 	// --- AGI (Sierra pre-SCI) ---
 	{"agi",   NULL, "AGI fan-made / generic",  QuestEngine::Agi, 0, ""},
@@ -161,8 +161,15 @@ int scanGames(QuestGame *out, int maxOut) {
 			break;
 		}
 		if (!d) {
-			printf("Selector: /quest/%s — no detector match, skipping\n",
-			       entry.name);
+			QuestGame u;
+			memset(&u, 0, sizeof(u));
+			snprintf(u.dirPath, sizeof(u.dirPath), "%s/%s", root, entry.name);
+			if (entry.name[0] != '.' && strcasecmp_ascii(entry.name, "saves") != 0 && frank_quest_detect(entry.name, &u)) {
+				out[count++] = u;
+				printf("Selector: found %s -> %s\n", u.dirPath, u.displayName);
+			} else {
+				printf("Selector: %s: no game found\n", u.dirPath);
+			}
 			continue;
 		}
 
@@ -172,6 +179,7 @@ int scanGames(QuestGame *out, int maxOut) {
 		g->displayName[sizeof(g->displayName) - 1] = 0;
 		g->engine = d->engine;
 		g->engineSubtype = d->engineSubtype;
+		g->detected = false;
 		strncpy(g->engineHint, d->engineHint, sizeof(g->engineHint) - 1);
 		g->engineHint[sizeof(g->engineHint) - 1] = 0;
 
@@ -208,6 +216,11 @@ const char *frank_quest_engine_tag(QuestEngine e) {
 	case QuestEngine::Kyra: return "KYRA";
 	case QuestEngine::Gob: return "GOB";
 	case QuestEngine::Agi: return "AGI";
+	case QuestEngine::Sky: return "SKY";
+	case QuestEngine::Queen: return "QUEEN";
+	case QuestEngine::Lure: return "LURE";
+	case QuestEngine::Drascula: return "DRAS";
+	case QuestEngine::DreamWeb: return "DREAM";
 	}
 	return "?";
 }

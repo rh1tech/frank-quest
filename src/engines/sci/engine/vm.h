@@ -25,6 +25,7 @@
 
 /* VM and kernel declarations */
 
+#include "common/list.h"
 #include "sci/engine/vm_types.h"	// for reg_t
 #include "sci/resource.h"	// for SciVersion
 
@@ -123,6 +124,44 @@ struct ExecStack {
 		debugOrigin = debugOrigin_;
 		type = type_;
 	}
+};
+
+/**
+ * The execution stack: a list with its length kept (a send asks for it every
+ * time) and its nodes from a small pool (vm.cpp): each method call and each
+ * property a script reads or writes makes one and drops it.
+ */
+void *execNodeAlloc(size_t size);
+void execNodeFree(void *p);
+void execNodeReset();   // a new game: every node is free
+
+} // End of namespace Sci
+
+namespace Common { namespace ListInternal {
+template<>
+struct Node<Sci::ExecStack> : public NodeBase {
+	Sci::ExecStack _data;
+	Node(const Sci::ExecStack &x) : _data(x) {}
+	static void *operator new(size_t size) { return Sci::execNodeAlloc(size); }
+	static void operator delete(void *p) { Sci::execNodeFree(p); }
+};
+} }
+
+namespace Sci {
+
+class ExecStackList : public Common::List<ExecStack> {
+	typedef Common::List<ExecStack> Base;
+	uint _count;
+	ExecStackList(const ExecStackList &);
+	ExecStackList &operator=(const ExecStackList &);
+public:
+	ExecStackList() : _count(0) {}
+	void insert(iterator pos, const ExecStack &x) { Base::insert(pos, x); ++_count; }
+	void push_back(const ExecStack &x) { Base::push_back(x); ++_count; }
+	void pop_back() { Base::pop_back(); --_count; }
+	void clear() { Base::clear(); _count = 0; }
+	void erase(iterator first, iterator last) { Base::erase(first, last); _count = Base::size(); }
+	uint size() const { return _count; }
 };
 
 enum {

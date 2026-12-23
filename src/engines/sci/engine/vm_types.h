@@ -35,10 +35,17 @@ struct reg_t {
 	SegmentId _segment;
 	uint16 _offset;
 
+#ifdef ENABLE_SCI32
 	SegmentId getSegment() const;
 	void setSegment(SegmentId segment);
 	uint32 getOffset() const;
 	void setOffset(uint32 offset);
+#else	// no SCI3 games: the fields as they are (several calls an instruction)
+	SegmentId getSegment() const { return _segment; }
+	void setSegment(SegmentId segment) { _segment = segment; }
+	uint32 getOffset() const { return _offset; }
+	void setOffset(uint32 offset) { _offset = offset; }
+#endif
 
 	inline void incOffset(int16 offset) {
 		setOffset(getOffset() + offset);

@@ -109,7 +109,7 @@ def shot(port, path, scale=2):
     port.read()
     port.write(b"~C shot~")
     data = ""
-    end = time.time() + 20
+    end = time.time() + 30
     while time.time() < end and "SHOT END" not in data:
         d = port.read()
         if d:
@@ -121,7 +121,7 @@ def shot(port, path, scale=2):
     lines = [l.strip() for l in m.group(3).splitlines() if l.strip()]
     pal = bytes.fromhex(lines[0])
     pix = bytes.fromhex("".join(lines[1:1 + h]))
-    if scale > 1:
+    if scale > 1 and w < 640:
         big = bytearray()
         for y in range(h):
             row = bytes(c for c in pix[y * w:(y + 1) * w] for _ in range(scale))

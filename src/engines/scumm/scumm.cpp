@@ -1345,10 +1345,19 @@ void ScummEngine::setupScumm() {
 		maxHeapThreshold = 550000;
 	}
 
-	_res->setHeapThreshold(400000, maxHeapThreshold);
+	// FRANK: the whole game has 6.7 MB. Curse of Monkey Island's frames,
+	// fonts and sounds take the most of it, so its resources get less
+	int minHeapThreshold = 400000;
+	if (_game.version == 8) {
+		maxHeapThreshold = 2560 * 1024;
+		minHeapThreshold = 1536 * 1024;
+	}
+	_res->setHeapThreshold(minHeapThreshold, maxHeapThreshold);
 
 	free(_compositeBuf);
-	_compositeBuf = (byte *)malloc(_screenWidth * _textSurfaceMultiplier * _screenHeight * _textSurfaceMultiplier * _outputPixelFormat.bytesPerPixel);
+	_compositeBuf = nullptr;
+	if (_game.version < 7)	// v7/v8 compose nothing (drawStripToScreen)
+		_compositeBuf = (byte *)malloc(_screenWidth * _textSurfaceMultiplier * _screenHeight * _textSurfaceMultiplier * _outputPixelFormat.bytesPerPixel);
 }
 
 #ifdef ENABLE_SCUMM_7_8

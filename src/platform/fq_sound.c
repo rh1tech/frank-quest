@@ -38,6 +38,7 @@ static fq_mix_fn volatile mixer;
 static void *volatile mixer_ctx;
 static volatile bool in_mixer;
 static volatile bool started;
+static volatile bool held;          /* the menus are open */
 static int mix_rate = 22050;
 static volatile uint32_t tone_frames;
 static uint32_t tone_phase;
@@ -98,7 +99,7 @@ static void __not_in_flash_func(fill_block)(int16_t *block) {
     }
     in_mixer = true;
     __dmb();
-    fq_mix_fn fn = mixer;
+    fq_mix_fn fn = held ? NULL : mixer;
     if (fn) {
         fn(mixer_ctx, block, MIX_BLOCK);
     } else {
@@ -181,6 +182,13 @@ void fq_sound_set_mixer(fq_mix_fn fn, void *ctx) {
     mixer_ctx = ctx;
     __dmb();
     mixer = fn;
+}
+
+void fq_sound_hold(bool on) {
+    held = on;
+    __dmb();
+    const uint32_t t0 = time_us_32();
+    while (on && in_mixer && time_us_32() - t0 < 200000) tight_loop_contents();
 }
 
 void fq_sound_tone(int seconds) { tone_frames = (uint32_t)seconds * (uint32_t)mix_rate; }

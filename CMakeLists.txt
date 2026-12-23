@@ -10,16 +10,15 @@
 # ./build.sh [BOARD] [hid] [cmake options]
 #
 # The boards and outputs are frank-carma's: every frank-sdk board with a
-# picture and 8 MB of PSRAM (M1 M2 NA NB FZ FN Z0 PC TW AF OL; TW is unstable
-# in frank-sdk, -DFRANK_ALLOW_UNSTABLE=ON to build it), HDMI on each, VGA on
-# M1, M2 and PC (-DFRANK_VIDEO_OUT=vga; -DFRANK_VGA_BACKEND=hstx|pio),
-# composite on M2 (-DFRANK_VIDEO_OUT=composite). The board code (clocks,
+# picture and 8 MB of PSRAM (M1 M2 NA NB FZ FN Z0 OP AF OL PB), HDMI on each,
+# VGA on M1, M2, OP and PB (-DFRANK_VIDEO_OUT=vga; -DFRANK_VGA_BACKEND=hstx|pio),
+# composite on M2 (-DFRANK_VIDEO_OUT=composite) and PB (cvbs, one pin). The board code (clocks,
 # PSRAM, the console, recovery, video, sound, the microSD, USB, PS/2) is
 # frank-sdk's (the frank-sdk submodule).
 #
 cmake_minimum_required(VERSION 3.19)
 
-set(FQ_BOARDS M1 M2 NA NB FZ FN Z0 PC TW AF OL)
+set(FQ_BOARDS M1 M2 NA NB FZ FN Z0 OP AF OL PB)
 set(FRANK_BOARD "M2" CACHE STRING "Board: ${FQ_BOARDS}")
 string(TOUPPER "${FRANK_BOARD}" FRANK_BOARD)
 if(NOT FRANK_BOARD IN_LIST FQ_BOARDS)
@@ -27,19 +26,19 @@ if(NOT FRANK_BOARD IN_LIST FQ_BOARDS)
 endif()
 
 # The USB ports (frank-carma's). Where the native port is the only USB host
-# (M1, M2, PC, NA, NB, TW, OL, Z0) it stays the keyboard/mouse/gamepad host:
-# no console on M1/M2/PC/Z0 (their UART0 pins are the PS/2 mouse's), the UART
-# on NA/NB, TW and OL. A bench build takes -DFRANK_CONSOLE=usb (no USB input,
+# (M1, M2, OP, PB, NA, NB, OL, Z0) it stays the keyboard/mouse/gamepad host:
+# no console on M1/M2/OP/PB/Z0 (their UART0 pins are the PS/2 mouse's), the UART
+# on NA/NB and OL. A bench build takes -DFRANK_CONSOLE=usb (no USB input,
 # PS/2 and the console's keys only; build.sh without hid). FN, FZ and AF have
 # a device-only native port: the host is PIO-USB.
 if(NOT DEFINED FRANK_CONSOLE)
-    if(FRANK_BOARD MATCHES "^(M1|M2|PC|Z0|FZ|FN|AF)$")
+    if(FRANK_BOARD MATCHES "^(M1|M2|OP|PB|Z0|FZ|FN|AF)$")
         set(FRANK_CONSOLE none CACHE STRING "Console: usb, uart or none")
-    elseif(FRANK_BOARD MATCHES "^(NA|NB|TW|OL)$")
+    elseif(FRANK_BOARD MATCHES "^(NA|NB|OL)$")
         set(FRANK_CONSOLE uart CACHE STRING "Console: usb, uart or none")
     endif()
 endif()
-if(NOT DEFINED FRANK_USB_HOST AND FRANK_BOARD MATCHES "^(M1|M2|PC|NA|NB|TW|OL|Z0)$")
+if(NOT DEFINED FRANK_USB_HOST AND FRANK_BOARD MATCHES "^(M1|M2|OP|PB|NA|NB|OL|Z0)$")
     if(FRANK_CONSOLE STREQUAL "usb")
         set(FRANK_USB_HOST none CACHE STRING "USB host: native, pio or none")
     else()
@@ -52,49 +51,46 @@ if(NOT FRANK_SDK)
 endif()
 include(${FRANK_SDK}/cmake/board.cmake)
 
-set(FRANK_VIDEO_OUT "hdmi" CACHE STRING "Video output: hdmi, vga or composite")
-if(FRANK_VIDEO_OUT STREQUAL "vga" AND NOT FRANK_BOARD MATCHES "^(M1|M2|PC)$")
-    message(FATAL_ERROR "frank-quest: VGA is on M1, M2 and PC")
+set(FRANK_VIDEO_OUT "hdmi" CACHE STRING "Video output: hdmi, vga, composite or cvbs")
+if(FRANK_VIDEO_OUT STREQUAL "vga" AND NOT FRANK_BOARD MATCHES "^(M1|M2|OP|PB)$")
+    message(FATAL_ERROR "frank-quest: VGA is on M1, M2, OP and PB")
+endif()
+if(FRANK_VIDEO_OUT STREQUAL "cvbs" AND NOT FRANK_BOARD STREQUAL "PB")
+    message(FATAL_ERROR "frank-quest: cvbs is on PB")
 endif()
 if(FRANK_VIDEO_OUT STREQUAL "composite" AND NOT FRANK_BOARD STREQUAL "M2")
     message(FATAL_ERROR "frank-quest: composite is on M2")
 endif()
 
-# Clocks (frank-carma's). Overclocked: 504 MHz, or the board's highest (TW:
-# 378). Not: 378, or 252 where that is all the output takes (PIO HDMI
-# divides clk_sys by a whole number of 252 MHz: M1, Z0). Every 640x480
-# output needs clk_sys a multiple of 126 MHz.
-option(FQ_OVERCLOCK "Overclocked (504 MHz) instead of 378 MHz" ON)
-set(_pio_hdmi OFF)
+# Clocks: 504 MHz, or 378 (F12; -DFQ_MHZ=378 makes it the image's) where the
+# output takes it. PIO HDMI and DVI divide clk_sys by a whole number of 252
+# MHz (M1, Z0) and composite is made for 504 (cvbs: 501): fixed there.
+set(FQ_CPU_FIXED 0)
+set(FQ_MHZ "504" CACHE STRING "clk_sys in MHz: 504 or 378")
+if(NOT FQ_MHZ MATCHES "^(378|504)$")
+    message(FATAL_ERROR "frank-quest: FQ_MHZ must be 504 or 378")
+endif()
+set(FQ_CPU_MHZ ${FQ_MHZ})
 if(FRANK_VIDEO_OUT STREQUAL "hdmi" AND (FRANK_BOARD_VIDEO_BACKEND STREQUAL "pio" OR FRANK_HDMI_BACKEND STREQUAL "pio"
-        OR FRANK_HDMI_BACKEND STREQUAL "murm"))
-    set(_pio_hdmi ON)
+        OR FRANK_HDMI_BACKEND STREQUAL "murm" OR FRANK_BOARD MATCHES "^(M1|Z0)$"))
+    set(FQ_CPU_FIXED 1)
+    set(FQ_CPU_MHZ 504)
+elseif(FRANK_VIDEO_OUT STREQUAL "composite")
+    set(FQ_CPU_FIXED 1)
+    set(FQ_CPU_MHZ 504)
+elseif(FRANK_VIDEO_OUT STREQUAL "cvbs")
+    set(FQ_CPU_FIXED 1)
+    set(FQ_CPU_MHZ 501)
 endif()
-if(FRANK_VIDEO_OUT STREQUAL "composite" AND NOT FQ_OVERCLOCK)
-    message(STATUS "frank-quest: composite runs at 504 MHz only: overclocked")
-    set(FQ_OVERCLOCK ON)
-endif()
-if(FQ_OVERCLOCK)
-    if(FRANK_BOARD STREQUAL "TW")
-        set(FQ_CPU_MHZ 378)
-    else()
-        set(FQ_CPU_MHZ 504)
-    endif()
-elseif(FRANK_BOARD STREQUAL "TW" OR _pio_hdmi)
-    set(FQ_CPU_MHZ 252)
-else()
-    set(FQ_CPU_MHZ 378)
-endif()
-set(FQ_MHZ "" CACHE STRING "clk_sys in MHz (252, 378, 504) instead of FQ_OVERCLOCK's")
-if(FQ_MHZ)
-    set(FQ_CPU_MHZ ${FQ_MHZ})
-endif()
-if(FQ_CPU_MHZ GREATER_EQUAL 504)
+if(FQ_CPU_MHZ GREATER 378)
     set(FQ_VREG VREG_VOLTAGE_1_65)
-elseif(FQ_CPU_MHZ GREATER_EQUAL 378)
-    set(FQ_VREG VREG_VOLTAGE_1_50)
 else()
-    set(FQ_VREG VREG_VOLTAGE_1_10)
+    set(FQ_VREG VREG_VOLTAGE_1_50)
+endif()
+# the CRT look's tables: AF has no SRAM for them
+set(FQ_CRT 1)
+if(FRANK_BOARD STREQUAL "AF")
+    set(FQ_CRT 0)
 endif()
 # the image's name: <board>_frank-quest_<output>_<MHz>.uf2 (vgapio: VGA on
 # PIO; dvi: frank-sdk's murm, plain DVI over PIO)
@@ -136,6 +132,18 @@ message(STATUS "frank-quest ${FQ_VERSION} for ${FRANK_BOARD} (${FRANK_BOARD_NAME
 
 pico_sdk_init()
 
+# The freeware games' engines and ScummVM's tables take 3 MB: not on the
+# boards with 4 MB of flash (M1, OP). Kyrandia's kyra.dat comes from the card there.
+set(_fq_full ON)
+if(PICO_FLASH_SIZE_BYTES)
+    math(EXPR _fq_flash "${PICO_FLASH_SIZE_BYTES}")
+    if(_fq_flash LESS 8388608)
+        set(_fq_full OFF)
+    endif()
+endif()
+option(FQ_FREEWARE "Engines of the freeware games, and ScummVM's tables, in flash (needs 8 MB)" ${_fq_full})
+message(STATUS "frank-quest: freeware engines and tables ${FQ_FREEWARE}")
+
 add_subdirectory(${FRANK_SDK_DIR} frank-sdk)
 
 include(cmake/scummvm_sources.cmake)
@@ -143,6 +151,7 @@ include(cmake/scummvm_sources.cmake)
 # the platform: frank-sdk underneath, the launcher and the menus on top
 set(FQ_PLATFORM_SOURCES
     src/platform/fq_main.cpp
+    src/engine_data.S
     src/platform/fq_heap.c
     src/platform/fq_lock.c
     src/platform/fq_video.c
@@ -151,11 +160,22 @@ set(FQ_PLATFORM_SOURCES
     src/platform/fq_cfg.c
     src/platform/fq_shot.c
     src/ui/font6x8.c
-    src/ui/fui_video.c
-    src/ui/fui_gfx.c
-    src/ui/fui_input.c
-    src/ui/fui_shell.c
-    src/ui/fui_menu.cpp
+    src/ui/quest_ui.cpp
+    src/ui/ui_hal_quest.c
+    src/ui/ui_core.c
+    src/ui/gfx.c
+    src/ui/palette.c
+    src/ui/fonts.c
+    src/ui/theme.c
+    src/ui/questlogo.c
+    src/ui/scene.c
+    src/ui/welcome.c
+    src/ui/browser.c
+    src/ui/browser_view.c
+    src/ui/ingame.c
+    src/ui/settings_ui.c
+    src/ui/quest_info.c
+    src/ui/quest_pic.c
     src/frank_quest_main.cpp
     src/frank_quest_games.cpp
     src/frank_quest_fs.c
@@ -177,6 +197,12 @@ add_executable(frank-quest
     ${SCI_ENGINE_SOURCES}
     ${SCUMM_ENGINE_SOURCES}
     ${SCUMM_7_8_SOURCES}
+    ${FREEWARE_COMMON_SOURCES}
+    ${SKY_ENGINE_SOURCES}
+    ${QUEEN_ENGINE_SOURCES}
+    ${LURE_ENGINE_SOURCES}
+    ${DRASCULA_ENGINE_SOURCES}
+    ${DREAMWEB_ENGINE_SOURCES}
     ${BACKEND_SOURCES}
 )
 
@@ -185,6 +211,7 @@ target_include_directories(frank-quest PRIVATE
     src/engines
     src/platform
     src/ui
+    src/ui/fonts
 )
 
 # Code the video interrupt or core 1's loop runs must stay in SRAM: no calls
@@ -203,7 +230,8 @@ target_compile_definitions(frank-quest PRIVATE
     PICO_MALLOC_PANIC=0
     PICO_HEAP_SIZE=0
     FRANK_CONSOLE_LINE=256
-    FRANK_VIDEO_NO_HIRES=1  # 320x240 only: no 640x480 line buffers
+    FRANK_VIDEO_CRT=${FQ_CRT}
+    FQ_CPU_FIXED=${FQ_CPU_FIXED}
     PSXV_MAX_W=640
     FRANK_AUDIO_RING=2048
     SDCARD_CLK_FAST_MHZ=42
@@ -215,12 +243,19 @@ target_compile_definitions(frank-quest PRIVATE
     CABAL_SCREEN_HEIGHT=200
 
     # Game engines
+    PICO_USE_MALLOC_MUTEX=0   # fq_heap.c has its own lock, and frees from inside a full malloc
     ENABLE_AGI=1
     ENABLE_GOB=1
     ENABLE_SCI=1
     ENABLE_KYRA=1
     ENABLE_SCUMM=1
     ENABLE_SCUMM_7_8=1
+    $<$<BOOL:${FQ_FREEWARE}>:FQ_FREEWARE=1>
+    $<$<BOOL:${FQ_FREEWARE}>:ENABLE_SKY=1>
+    $<$<BOOL:${FQ_FREEWARE}>:ENABLE_QUEEN=1>
+    $<$<BOOL:${FQ_FREEWARE}>:ENABLE_LURE=1>
+    $<$<BOOL:${FQ_FREEWARE}>:ENABLE_DRASCULA=1>
+    $<$<BOOL:${FQ_FREEWARE}>:ENABLE_DREAMWEB=1>
 
     CABAL_LOW_MEMORY=1
     PICO_ON_DEVICE=1
@@ -248,4 +283,21 @@ if(FQ_MIXER_IN_SRAM)
 string(REPLACE "*(EXCLUDE_FILE(*libgcc.a:_udivmoddi4.o" "*(EXCLUDE_FILE(*mame.cpp.o *rate.cpp.o *mixer.cpp.o *libgcc.a:_udivmoddi4.o"
     _fq_ld_text "${_fq_ld_text}")
 endif()
+# The freeware games' engines: their static data (33 KB, Queen's tables most
+# of it) in PSRAM
+set(_fq_data "")
+set(_fq_bss "")
+foreach(_e sky queen lure drascula dreamweb)
+    string(APPEND _fq_data "        */engines/${_e}/*.o(.data .data.*)\n")
+    string(APPEND _fq_bss "        */engines/${_e}/*.o(.bss .bss.* COMMON)\n")
+endforeach()
+string(APPEND _fq_bss "        *unarj.cpp.o(.bss .bss.*)\n")
+string(REPLACE "        *(.psram_data*)\n" "        *(.psram_data*)\n${_fq_data}" _fq_ld_text "${_fq_ld_text}")
+string(REPLACE "        *(SORT_BY_ALIGNMENT(SORT_BY_NAME(.psram_bss*)))\n"
+    "        *(SORT_BY_ALIGNMENT(SORT_BY_NAME(.psram_bss*)))\n${_fq_bss}" _fq_ld_text "${_fq_ld_text}")
 file(WRITE ${_fq_ld} "${_fq_ld_text}")
+
+# engine_data.S takes in dists/engine-data
+set_source_files_properties(src/engine_data.S PROPERTIES
+    COMPILE_OPTIONS "-Wa,-I${CMAKE_CURRENT_LIST_DIR}"
+    OBJECT_DEPENDS "${CMAKE_CURRENT_LIST_DIR}/dists/engine-data/KYRA.DAT;${CMAKE_CURRENT_LIST_DIR}/dists/engine-data/queen.tbl;${CMAKE_CURRENT_LIST_DIR}/dists/engine-data/lure.dat;${CMAKE_CURRENT_LIST_DIR}/dists/engine-data/drascula.dat")

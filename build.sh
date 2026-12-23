@@ -8,14 +8,14 @@
 #
 # build.sh - build the firmware (frank-sdk) for one board (frank-carma's).
 #   ./build.sh [BOARD] [hid] [cmake options...]
-#   BOARD: M1 M2 NA NB FZ FN Z0 PC TW AF OL (default M2)
+#   BOARD: M1 M2 NA NB FZ FN Z0 OP AF OL PB (default M2)
 #   default: the bench build, the USB CDC console on the native USB (~BOOT~,
 #            keys and screenshots over the console; no USB input where the
 #            native port is the only host, PS/2 works)
 #   hid:     the release build, USB is the keyboard/mouse/gamepad host
 #   e.g. ./build.sh M2 hid -DFRANK_VIDEO_OUT=vga
 #        ./build.sh M2 hid -DFRANK_VIDEO_OUT=composite
-#        ./build.sh M2 -DFQ_OVERCLOCK=OFF       (378 MHz)
+#        ./build.sh M2 -DFQ_MHZ=378              (378 MHz)
 # Output: build/<board>[-hid][-<option values>]/<board>_frank-quest_<output>_<MHz>.uf2
 # FRANK_SDK=<dir> builds against another frank-sdk checkout than ./frank-sdk.
 # CLEAN=1 starts the build directory over.

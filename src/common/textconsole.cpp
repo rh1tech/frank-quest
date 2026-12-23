@@ -64,6 +64,10 @@ void warning(const char *s, ...) {
 
 #endif
 
+#ifdef __RP2350__
+extern "C" void fq_game_error(const char *text);
+#endif
+
 void NORETURN_PRE error(const char *s, ...) {
 	// We don't use String::vformat here, as that require
 	// using the heap, and that might be impossible at this
@@ -105,6 +109,9 @@ void NORETURN_PRE error(const char *s, ...) {
 	if (Common::s_errorHandler)
 		(*Common::s_errorHandler)(buf_output);
 
+#ifdef __RP2350__
+	fq_game_error(buf_output);	// on screen; then a restart, to the list
+#endif
 	if (g_system)
 		g_system->fatalError();
 

@@ -1,0 +1,158 @@
+/*
+ * FRANK Quest — the games' facts for the list, by the detector's names
+ * (src/frank_quest_games.cpp)
+ *
+ * Copyright (c) 2026 Mikhail Matveev <xtreme@rh1.tech>
+ * SPDX-License-Identifier: GPL-2.0-or-later
+ */
+#include <stdio.h>
+#include <string.h>
+
+#include "quest_games.h"
+
+static const struct { const char *keys, *year, *studio, *desc; } info[] = {
+    {" mi1 mi1ega mi1cd monkey ", "1990", "Lucasfilm Games",
+     "Guybrush Threepwood comes to Melee Island to be a pirate: three trials, a governor, and the ghost pirate LeChuck."},
+    {" loom ", "1990", "Lucasfilm Games",
+     "Bobbin Threadbare follows the swans with a distaff that weaves spells out of four notes."},
+    {" mi2 monkey2 ", "1991", "LucasArts",
+     "Guybrush hunts for the treasure of Big Whoop, and LeChuck is back for him, less alive than ever."},
+    {" atlantis indy4 ", "1992", "LucasArts",
+     "Indiana Jones and Sophia Hapgood look for the lost city before the Reich does, by wits, fists or as a team."},
+    {" dott tentacle ", "1993", "LucasArts",
+     "Purple Tentacle is to take over the world. Bernard, Hoagie and Laverne stop it from three centuries at once."},
+    {" samnmax sam ", "1993", "LucasArts",
+     "A dog in a suit and a hyperkinetic rabbity thing drive across America after a missing bigfoot."},
+    {" ft fulltp ", "1995", "LucasArts",
+     "Ben, leader of the Polecats, is framed for murder on the open road. Asphalt, engines and a boot."},
+    {" kq1 kq1sci ", "1990", "Sierra On-Line",
+     "Sir Graham seeks the three lost treasures of Daventry, in the remake of the first King's Quest."},
+    {" kq4 kq4sci ", "1988", "Sierra On-Line",
+     "Princess Rosella has a day and a night in Tamir to save her father and the fairy Genesta."},
+    {" kq5 ", "1990", "Sierra On-Line",
+     "Mordack took Graham's castle with his family inside. An owl named Cedric comes along to get them back."},
+    {" kq6 ", "1992", "Sierra On-Line",
+     "Prince Alexander is washed up in the Land of the Green Isles, looking for Princess Cassima."},
+    {" lsl1 ", "1991", "Sierra On-Line",
+     "Larry Laffer, forty, in a white polyester suit, has one night in Lost Wages to find love."},
+    {" lsl2 ", "1988", "Sierra On-Line",
+     "Larry wins a cruise and picks up a microfilm that the KGB and a mad doctor want."},
+    {" lsl3 ", "1989", "Sierra On-Line",
+     "Divorced on Nontoonyt Island, Larry falls for Passionate Patti, and then she looks for him."},
+    {" lsl5 ", "1991", "Sierra On-Line",
+     "Larry auditions America's sexiest hostesses; Patti goes undercover for the FBI. Nobody can die."},
+    {" lsl6 ", "1993", "Sierra On-Line",
+     "A losing dating show contestant wins two weeks at the La Costa Lotta health spa."},
+    {" sq1 ", "1991", "Sierra On-Line",
+     "Roger Wilco, janitor of the starship Arcada, wakes up from a nap as its only survivor."},
+    {" sq3 ", "1989", "Sierra On-Line",
+     "Adrift in a garbage freighter, Roger Wilco goes after the Two Guys from Andromeda."},
+    {" sq4 ", "1991", "Sierra On-Line",
+     "Vohaul's Sequel Police hunt Roger Wilco through games he has not been in yet."},
+    {" sq5 ", "1993", "Sierra On-Line",
+     "Captain Roger Wilco of the garbage scow Eureka meets a mutating plague."},
+    {" pq1 ", "1992", "Sierra On-Line",
+     "Officer Sonny Bonds of Lytton goes from traffic stops to the Death Angel. Follow the procedure."},
+    {" pq2 ", "1988", "Sierra On-Line",
+     "Jessie Bains has escaped and wants revenge. Detective Bonds follows him to the end."},
+    {" pq3 ", "1991", "Sierra On-Line",
+     "Sonny's wife is stabbed, and a cult is behind a string of murders in Lytton."},
+    {" qfg1 ", "1989", "Sierra On-Line",
+     "So You Want to Be a Hero: Spielburg has a baron, brigands, a witch and an opening for one."},
+    {" qfg1vga ", "1992", "Sierra On-Line",
+     "A would-be Hero comes to the valley of Spielburg as a fighter, a magic user or a thief."},
+    {" qfg2 ", "1990", "Sierra On-Line",
+     "The Hero flies by carpet to Shapeir, where elementals attack and an Emir is missing."},
+    {" qfg3 ", "1992", "Sierra On-Line",
+     "In the savannah of Tarna two peoples are about to go to war, and something wants them to."},
+    {" iceman ", "1989", "Sierra On-Line",
+     "Commander Westland takes a submarine to the Gulf to free a hostage."},
+    {" laurabow2 laura2 ", "1992", "Sierra On-Line",
+     "New York, 1926: a cub reporter, a museum party, the stolen Dagger of Amon Ra and a body."},
+    {" laurabow laura1 ", "1989", "Sierra On-Line",
+     "One night in a bayou mansion, a rich old colonel and his heirs, fewer by the hour."},
+    {" longbow ", "1991", "Sierra On-Line",
+     "Robin Hood has to win a ransom for King Richard, and Marian, in Sherwood Forest."},
+    {" ecoquest2 ", "1993", "Sierra On-Line",
+     "Adam goes to the rain forest, where the animals talk and the Heart is missing."},
+    {" ecoquest ", "1991", "Sierra On-Line",
+     "Adam and Delphineus the dolphin search for Cetus, the whale king, in a poisoned sea."},
+    {" freddy freddypharkas ", "1993", "Sierra On-Line",
+     "A gunslinger turned pharmacist mixes prescriptions in Coarsegold, until the town needs him."},
+    {" jones ", "1990", "Sierra On-Line",
+     "A board game of rent, burgers, night school and money, for one to four Joneses."},
+    {" pepper ", "1993", "Sierra On-Line",
+     "Pepper and her dog Lockjaw put a hippie Philadelphia of 1764 back in order."},
+    {" slater ", "1993", "Sierra On-Line",
+     "A hippo and his friend go camping: songs, games and little rhymes for small children."},
+    {" castlebrain ", "1991", "Sierra On-Line",
+     "A maze of puzzles, logic and words stands between you and a job as Dr. Brain's assistant."},
+    {" islandbrain ", "1992", "Sierra On-Line",
+     "Dr. Brain's island is locked by puzzles, and the battery he needs is inside."},
+    {" mothergoose ", "1991", "Sierra On-Line",
+     "The rhymes of Mother Goose are all mixed up; bring each what it has lost."},
+    {" camelot ", "1990", "Sierra On-Line",
+     "King Arthur rides out alone for the Grail and his three lost knights."},
+    {" comi mi3 monkey3 ", "1997", "LucasArts",
+     "Guybrush gives Elaine a cursed ring, and she turns to gold. Voodoo, cannons and a barbershop trio."},
+    {" dig ", "1995", "LucasArts",
+     "An asteroid on its way to Earth carries three astronauts to a dead world far from home."},
+    {" indy3 ", "1989", "Lucasfilm Games",
+     "Indy looks for his father, who was looking for the Holy Grail, and the Reich looks for both."},
+    {" maniac ", "1987", "Lucasfilm Games",
+     "Dave and two friends break into the Edison mansion to get Sandy back from a mad doctor's meteor."},
+    {" zak ", "1988", "Lucasfilm Games",
+     "A tabloid reporter finds out that aliens are making the world stupid, by telephone."},
+    {" pass passport ", "1990", "Lucasfilm Games",
+     "A taste of three adventures: Indiana Jones and the Last Crusade, Loom and Monkey Island."},
+    {" sky ", "1994", "Revolution Software",
+     "Robert Foster is taken from the Gap to Union City, with a robot's circuit board for a friend."},
+    {" lure ", "1992", "Revolution Software",
+     "Diermot falls off his horse at Turnvale, where a sorceress keeps the town with her Skorl."},
+    {" queen ", "1995", "Interactive Binary Illusions",
+     "Joe King, pilot for hire, crashes in the Amazon with a film star and lands in an evil plan."},
+    {" drascula ", "1996", "Alcachofa Soft",
+     "John Hacker, a British estate agent, comes to Transylvania and loses his girl to a vampire."},
+    {" dreamweb ", "1994", "Creative Reality",
+     "Ryan dreams that seven people have to die to save the world. Dark, and for adults."},
+    {" ween ", "1992", "Coktel Vision",
+     "Ween has to put three grains of sand into the Revuss of Time before the moon hides the sun."},
+    {" lit lit1 lit2 ", "1993", "Coktel Vision",
+     "A wreck off Brittany takes Doralice from today to 1840, after a thief from the future."},
+    {" woodruff ", "1994", "Coktel Vision",
+     "In a city built on the Boozooks' backs, Woodruff looks for the Schnibble and for his father."},
+    {" kyra3 ", "1994", "Westwood Studios",
+     "Malcolm the jester, out of his stone, sets out to prove he did not kill the king. More or less."},
+    {" qfg4 ", "1993", "Sierra On-Line",
+     "The Hero is pulled to Mordavia, a dark valley with a castle, a cult and a sleeping evil."},
+    {" kyra2 kyr2 kyrandia2 handoffate ", "1993", "Westwood Studios",
+     "Kyrandia is vanishing piece by piece. Zanthia the alchemist brews her way to the centre of the world."},
+    {" kyra1 kyr1 kyrandia ", "1992", "Westwood Studios",
+     "The jester Malcolm has turned Brandon's grandfather to stone. Brandon goes to find out why."},
+    {" gob1 ", "1991", "Coktel Vision",
+     "Three goblins, one who works, one who fights and one who casts spells, look for a cure for their king."},
+    {" gob2 ", "1992", "Coktel Vision",
+     "Fingus and Winkle go to free the Prince Buffoon, and have to do most things at the same time."},
+    {" gob3 ", "1993", "Coktel Vision",
+     "Blount the reporter falls for Wynnona on his way to a story, and turns into a wolf."},
+    {" gob ", "1991", "Coktel Vision",
+     "One of the Gobliiins games: small goblins, large puzzles."},
+    {" agi ", "1984-1989", "Sierra's AGI",
+     "A game for Sierra's first adventure interpreter: type what to do, walk with the arrows."},
+};
+
+bool quest_info(const char *key, const char **year, const char **studio, const char **desc) {
+    char k[24];
+    snprintf(k, sizeof k, " %s ", key);
+    for (char *c = k; *c; c++)
+        if (*c >= 'A' && *c <= 'Z') *c = (char)(*c + 32);
+    for (unsigned i = 0; i < sizeof info / sizeof info[0]; i++)
+        if (strstr(info[i].keys, k)) {
+            *year = info[i].year;
+            *studio = info[i].studio;
+            *desc = info[i].desc;
+            return true;
+        }
+    *year = *studio = *desc = NULL;
+    return false;
+}

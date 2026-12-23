@@ -38,6 +38,7 @@
 #include "scumm/imuse/imuse.h"
 #include "scumm/scumm.h"
 #include "scumm/scumm_v7.h"
+#include "scumm/resource.h"
 #include "scumm/sound.h"
 #include "scumm/util.h"
 #include "scumm/smush/channel.h"
@@ -55,6 +56,9 @@
 #include "audio/decoders/vorbis.h"
 
 #include "common/zlib.h"
+
+// a whole 640x480 frame straight to the output (rp2350-system.cpp); false: not that size
+bool fq_osys_show_frame(const byte *px, int pitch, int w, int h);
 
 namespace Scumm {
 
@@ -234,6 +238,7 @@ SmushPlayer::SmushPlayer(ScummEngine_v7 *scumm) {
 
 	_skipNext = false;
 	_dst = NULL;
+	_unsynced = nullptr;
 	_storeFrame = false;
 	_compressedFileMode = false;
 	_width = 0;
@@ -262,9 +267,12 @@ void SmushPlayer::init(int32 speed) {
 
 	_vm->_smushVideoShouldFinish = false;
 	_vm->_smushActive = true;
+	if (_vm->_game.version == 8)
+		_vm->_res->expireAll();	// the decoder needs 1.1 MB
 
 	_vm->setDirtyColors(0, 255);
 	_dst = vs->getPixels(0, 0);
+	_unsynced = nullptr;
 
 	// HACK HACK HACK: This is an *evil* trick, beware!
 	// We do this to fix bug #1037052. A proper solution would change all the
@@ -283,7 +291,14 @@ void SmushPlayer::init(int32 speed) {
 	_vm->_smixer->stop();
 }
 
+void SmushPlayer::syncDst() {
+	if (_unsynced)
+		memcpy(_dst, _unsynced, _width * _height);
+	_unsynced = nullptr;
+}
+
 void SmushPlayer::release() {
+	syncDst();
 	_vm->_smushVideoShouldFinish = true;
 
 	for (int i = 0; i < 5; i++) {
@@ -370,6 +385,7 @@ void SmushPlayer::handleFetch(int32 subSize, Common::SeekableReadStream &b) {
 	assert(subSize >= 6);
 
 	if (_frameBuffer != NULL) {
+		_unsynced = nullptr;
 		memcpy(_dst, _frameBuffer, _width * _height);
 	}
 }
@@ -384,6 +400,7 @@ void SmushPlayer::handleIACT(int32 subSize, Common::SeekableReadStream &b) {
 	int track_flags = b.readUint16LE();
 
 	if ((code != 8) && (flags != 46)) {
+		syncDst();
 		_vm->_insane->procIACT(_dst, 0, 0, 0, b, 0, 0, code, flags, unknown, track_flags);
 		return;
 	}
@@ -626,6 +643,7 @@ void SmushPlayer::handleTextResource(uint32 subType, int32 subSize, Common::Seek
 	// bit 1 - not used     2
 	// bit 2 - ???          4
 	// bit 3 - wrap around  8
+	syncDst();
 	switch (flags & 9) {
 	case 0:
 		sf->drawString(str, _dst, _width, _height, pos_x, pos_y, false);
@@ -751,6 +769,8 @@ void SmushPlayer::decodeFrameObject(int codec, const uint8 *src, int left, int t
 		_height = _vm->_screenHeight;
 	}
 
+	if (codec != 47)
+		syncDst();
 	switch (codec) {
 	case 1:
 	case 3:
@@ -766,7 +786,11 @@ void SmushPlayer::decodeFrameObject(int codec, const uint8 *src, int left, int t
 		if (!_codec47)
 			_codec47 = new Codec47Decoder(width, height);
 		if (_codec47)
-			_codec47->decode(_dst, src);
+{
+			const bool keep = !_insanity && _dst != _specialBuffer && width == _width && height == _height;
+			if (_codec47->decode(keep ? nullptr : _dst, src))
+				_unsynced = keep ? _codec47->frame() : nullptr;
+		}
 		break;
 	default:
 		error("Invalid codec for frame object : %d", codec);
@@ -776,6 +800,7 @@ void SmushPlayer::decodeFrameObject(int codec, const uint8 *src, int left, int t
 		if (_frameBuffer == NULL) {
 			_frameBuffer = (byte *)malloc(_width * _height);
 		}
+		syncDst();
 		memcpy(_frameBuffer, _dst, _width * _height);
 		_storeFrame = false;
 	}
@@ -900,6 +925,7 @@ void SmushPlayer::handleFrame(int32 frameSize, Common::SeekableReadStream &b) {
 	}
 
 	if (_insanity) {
+		syncDst();
 		_vm->_insane->procPostRendering(_dst, 0, 0, 0, _frame, _nbframes-1);
 	}
 
@@ -1243,7 +1269,9 @@ void SmushPlayer::play(const char *filename, int32 speed, int32 offset, int32 st
 				int w = MIN(_width, _vm->_screenWidth);
 				int h = MIN(_height, _vm->_screenHeight);
 
-				_vm->_system->copyRectToScreen(_dst, _width, 0, 0, w, h);
+				const byte *px = _unsynced ? _unsynced : _dst;
+				if (!fq_osys_show_frame(px, _width, w, h))
+					_vm->_system->copyRectToScreen(px, _width, 0, 0, w, h);
 				_vm->_system->updateScreen();
 				_updateNeeded = false;
 			}

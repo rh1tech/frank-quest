@@ -248,6 +248,9 @@ Common::Error KyraEngine_MR::go() {
 		_wasPlayingVQA = false;
 	}
 
+	if (shouldQuit())	// FRANK: left during the intro: nothing is loaded to start with
+		return Common::kNoError;
+
 	if (_gameToLoad != -1 || firstTimeGame) {
 		while (!_screen->isMouseVisible())
 			_screen->showMouse();

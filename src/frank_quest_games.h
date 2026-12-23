@@ -22,6 +22,12 @@ enum class QuestEngine : uint8_t {
 	Kyra  = 3,
 	Gob   = 4,
 	Agi   = 5,
+	// found by ScummVM's detectors only
+	Sky   = 6,
+	Queen = 7,
+	Lure  = 8,
+	Drascula = 9,
+	DreamWeb = 10,
 };
 
 // One entry in the detector table / selector list. `dirPath` is an
@@ -35,7 +41,12 @@ struct QuestGame {
 	QuestEngine engine;
 	uint8_t     engineSubtype;   // kyra sub-id, sci gameid slot, etc.
 	char        engineHint[16];  // scumm dirName, sci gameid — small copy
+	bool        detected;        // by ScummVM's own tables: engineHint is its gameid
 };
+
+// A folder the names' table does not know, looked at with ScummVM's detectors
+// (frank_quest_main.cpp): its engine, gameid (15 characters) and title.
+bool frank_quest_detect(const char *dir, QuestGame *g);
 
 // Scan /quest/ and populate `out` (up to `maxOut` entries). Results are
 // sorted alphabetically by displayName. Returns the number of games found.

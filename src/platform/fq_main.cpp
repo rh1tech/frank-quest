@@ -26,7 +26,6 @@ extern "C" {
 #include "frank/psram.h"
 #include "frank/storage.h"
 #include "frank/video.h"
-#include "fui.h"
 #include "hardware/clocks.h"
 #include "pico/multicore.h"
 #include "pico/stdio/driver.h"
@@ -34,6 +33,7 @@ extern "C" {
 }
 
 #include "frank_quest_fs.h"
+#include "quest_ui.h"
 
 extern "C" void frank_quest_run(void);
 
@@ -114,8 +114,9 @@ static void cmd_tone(const char *a) {
 }
 
 extern "C" void fq_osys_perf(void);
+extern "C" bool fq_perf_log;
 static void cmd_perf(const char *a) {
-    (void)a;
+    if (!strcmp(a, "log")) fq_perf_log = !fq_perf_log;
     fq_osys_perf();
 }
 
@@ -168,19 +169,7 @@ static void cmd_ls(const char *a) {
     printf("ls: %d entries\n", n);
 }
 
-static void mount_sd(void) {
-    if (frank_sd_mount() == FR_OK && cabal_fs_init() == CABAL_FS_OK) return;
-    fui_log_err("No SD card.\n");
-    fui_log("Insert a FAT32 or exFAT card with the games in /quest...\n");
-    for (;;) {
-        for (int i = 0; i < 100; i++) {
-            fq_service();
-            sleep_ms(10);
-        }
-        if (frank_sd_mount() == FR_OK && cabal_fs_init() == CABAL_FS_OK) break;
-    }
-    fui_log("SD card mounted.\n");
-}
+static bool card_there(void) { return frank_sd_mount() == FR_OK && cabal_fs_init() == CABAL_FS_OK; }
 
 int main(void) {
     paint_stack();
@@ -188,7 +177,7 @@ int main(void) {
     con_take_over();   /* before core 1 runs anything that may log */
     frank_console_add("tone", cmd_tone, "[seconds]: a 1 kHz test tone");
     frank_console_add("fps", cmd_fps, "the frame counter on or off");
-    frank_console_add("perf", cmd_perf, "frames a second, core 0's idle time, the mixer's load");
+    frank_console_add("perf", cmd_perf, "[log]: frames a second, core 0's idle time, the mixer's load (log: every second)");
     frank_console_add("stack", cmd_stack, "the main stack's deepest use");
     frank_console_add("prof1", cmd_prof1, "[us] sample core 1's PC: the sound mix (PROF BEGIN..PROF END)");
     frank_console_add("ls", cmd_ls, "PATH: a directory of the SD card (default /quest)");
@@ -205,25 +194,18 @@ int main(void) {
     frank_launch_core1(fq_core1_main);   /* the output's interrupt and the sound mix */
     fq_input_init();
     fq_shot_init();
-    if (sd) fq_sound_init();   /* the settings' output: the welcome's footer names it */
-
-    fui_welcome();
-    static const char board[] = FQ_BOARD_NAME;
-    const char *paren = strstr(board, " (");
-    fui_log_hi("frank-quest %s on %.*s\n", FQ_VERSION, paren ? (int)(paren - board) : (int)strlen(board), board);
-    fui_log("CPU %lu MHz, PSRAM %u KB, video %s\n", (unsigned long)(clock_get_hz(clk_sys) / 1000000),
-            (unsigned)(frank_psram_size() >> 10), frank_video_backend());
-
+    quest_ui_init();
+    fq_video_apply_cfg();
     if (!sd) {
-        mount_sd();
+        quest_ui_wait("No SD card", "Insert a FAT32 or exFAT card", "with the games in /quest", "It goes on by itself", card_there);
         fq_cfg_load();
-        fq_sound_init();
+        fq_video_apply_cfg();
     }
-    fui_log("SD card: %s\n", frank_sd_driver());
-    fui_log("Sound: %s, mixer %d Hz on core 1\n", fq_sound_output(), fq_sound_rate());
+    fq_sound_init();
+    printf("CPU %lu MHz, PSRAM %u KB, video %s, SD %s, sound %s, mixer %d Hz\n", (unsigned long)(clock_get_hz(clk_sys) / 1000000),
+           (unsigned)(frank_psram_size() >> 10), frank_video_backend(), frank_sd_driver(), fq_sound_output(), fq_sound_rate());
+    if (!fq_cfg.skip_welcome) quest_ui_welcome();
     frank_heap_report();
-    fui_log_hi("F11: game list   F12: settings\n");
-    fui_welcome_hold(fq_cfg.skip_welcome ? 0 : 2500);
 
     frank_quest_run();
     return 0;

@@ -628,7 +628,7 @@ void VQAMovie::play() {
 		// is usually sound data before the first frame, probably to
 		// avoid sound underflow.
 
-		while (!_decoder->endOfVideo()) {
+		while (!_decoder->endOfVideo() && !_vm->shouldQuit()) {	// FRANK: also when asked to quit before it
 			Common::Event event;
 			while (eventMan->pollEvent(event)) {
 				switch (event.type) {

@@ -598,3 +598,124 @@ set(BACKEND_SOURCES
     src/backends/timer/default/default-timer.cpp
     src/backends/platform/rp2350/rp2350-system.cpp
 )
+
+# The engines of the games their makers gave away (Beneath a Steel Sky, Flight
+# of the Amazon Queen, Lure of the Temptress, Drascula, Dreamweb)
+set(FREEWARE_COMMON_SOURCES
+    src/image/pcx.cpp
+    src/common/unarj.cpp
+    src/audio/mods/rjp1.cpp
+)
+set(SKY_ENGINE_SOURCES
+    src/engines/sky/autoroute.cpp
+    src/engines/sky/compact.cpp
+    src/engines/sky/control.cpp
+    src/engines/sky/debug.cpp
+    src/engines/sky/detection.cpp
+    src/engines/sky/disk.cpp
+    src/engines/sky/grid.cpp
+    src/engines/sky/hufftext.cpp
+    src/engines/sky/intro.cpp
+    src/engines/sky/logic.cpp
+    src/engines/sky/mouse.cpp
+    src/engines/sky/rnc_deco.cpp
+    src/engines/sky/screen.cpp
+    src/engines/sky/sky.cpp
+    src/engines/sky/sound.cpp
+    src/engines/sky/text.cpp
+    src/engines/sky/music/adlibchannel.cpp
+    src/engines/sky/music/adlibmusic.cpp
+    src/engines/sky/music/gmchannel.cpp
+    src/engines/sky/music/gmmusic.cpp
+    src/engines/sky/music/mt32music.cpp
+    src/engines/sky/music/musicbase.cpp
+)
+set(QUEEN_ENGINE_SOURCES
+    src/engines/queen/bankman.cpp
+    src/engines/queen/command.cpp
+    src/engines/queen/credits.cpp
+    src/engines/queen/cutaway.cpp
+    src/engines/queen/debug.cpp
+    src/engines/queen/detection.cpp
+    src/engines/queen/display.cpp
+    src/engines/queen/graphics.cpp
+    src/engines/queen/grid.cpp
+    src/engines/queen/input.cpp
+    src/engines/queen/journal.cpp
+    src/engines/queen/logic.cpp
+    src/engines/queen/midiadlib.cpp
+    src/engines/queen/music.cpp
+    src/engines/queen/musicdata.cpp
+    src/engines/queen/queen.cpp
+    src/engines/queen/resource.cpp
+    src/engines/queen/restables.cpp
+    src/engines/queen/sound.cpp
+    src/engines/queen/state.cpp
+    src/engines/queen/talk.cpp
+    src/engines/queen/walk.cpp
+)
+set(LURE_ENGINE_SOURCES
+    src/engines/lure/animseq.cpp
+    src/engines/lure/debugger.cpp
+    src/engines/lure/decode.cpp
+    src/engines/lure/detection.cpp
+    src/engines/lure/disk.cpp
+    src/engines/lure/events.cpp
+    src/engines/lure/fights.cpp
+    src/engines/lure/game.cpp
+    src/engines/lure/hotspots.cpp
+    src/engines/lure/intro.cpp
+    src/engines/lure/lure.cpp
+    src/engines/lure/memory.cpp
+    src/engines/lure/menu.cpp
+    src/engines/lure/palette.cpp
+    src/engines/lure/res.cpp
+    src/engines/lure/res_struct.cpp
+    src/engines/lure/room.cpp
+    src/engines/lure/screen.cpp
+    src/engines/lure/scripts.cpp
+    src/engines/lure/sound.cpp
+    src/engines/lure/strings.cpp
+    src/engines/lure/surface.cpp
+)
+set(DRASCULA_ENGINE_SOURCES
+    src/engines/drascula/actors.cpp
+    src/engines/drascula/animation.cpp
+    src/engines/drascula/console.cpp
+    src/engines/drascula/converse.cpp
+    src/engines/drascula/detection.cpp
+    src/engines/drascula/drascula.cpp
+    src/engines/drascula/graphics.cpp
+    src/engines/drascula/interface.cpp
+    src/engines/drascula/objects.cpp
+    src/engines/drascula/palette.cpp
+    src/engines/drascula/resource.cpp
+    src/engines/drascula/rooms.cpp
+    src/engines/drascula/saveload.cpp
+    src/engines/drascula/sound.cpp
+    src/engines/drascula/talk.cpp
+)
+set(DREAMWEB_ENGINE_SOURCES
+    src/engines/dreamweb/backdrop.cpp
+    src/engines/dreamweb/console.cpp
+    src/engines/dreamweb/detection.cpp
+    src/engines/dreamweb/dreamweb.cpp
+    src/engines/dreamweb/keypad.cpp
+    src/engines/dreamweb/monitor.cpp
+    src/engines/dreamweb/mouse.cpp
+    src/engines/dreamweb/newplace.cpp
+    src/engines/dreamweb/object.cpp
+    src/engines/dreamweb/pathfind.cpp
+    src/engines/dreamweb/people.cpp
+    src/engines/dreamweb/print.cpp
+    src/engines/dreamweb/rain.cpp
+    src/engines/dreamweb/saveload.cpp
+    src/engines/dreamweb/sound.cpp
+    src/engines/dreamweb/sprite.cpp
+    src/engines/dreamweb/stubs.cpp
+    src/engines/dreamweb/talk.cpp
+    src/engines/dreamweb/titles.cpp
+    src/engines/dreamweb/use.cpp
+    src/engines/dreamweb/vgafades.cpp
+    src/engines/dreamweb/vgagrafx.cpp
+)

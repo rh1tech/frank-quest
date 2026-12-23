@@ -6,8 +6,8 @@
  * https://github.com/rh1tech/frank-quest
  * SPDX-License-Identifier: GPL-2.0-or-later
  *
- * Format: "SHOT 320 240", a line of 768 palette bytes in hex, 240 lines of
- * 320 pixels in hex, "SHOT END".
+ * Format: "SHOT 320 240" (the menus: 640 480), a line of 768 palette bytes in hex, a line of
+ * pixels in hex for each row, "SHOT END".
  */
 
 #include <stdio.h>
@@ -35,12 +35,15 @@ static void hex_line(const uint8_t *p, int n) {
 
 static void cmd_shot(const char *a) {
     (void)a;
-    const uint8_t *f = fq_video_front();
-    const uint8_t *pal = fq_video_palette();
-    printf("SHOT %d %d\n", FQ_W, FQ_H);
-    hex_line(pal, 768);
-    for (int y = 0; y < FQ_H; y++) {
-        hex_line(f + y * FQ_W, FQ_W);
+    extern const uint8_t *ui_hal_shown_palette(void);
+    const bool ui = fq_video_ui_on();
+    const bool big = ui || fq_video_is_big();
+    const uint8_t *f = ui ? fq_block : fq_video_front();
+    const int w = big ? FQ_UI_W : FQ_W, h = big ? FQ_UI_H : FQ_H;
+    printf("SHOT %d %d\n", w, h);
+    hex_line(ui ? ui_hal_shown_palette() : fq_video_palette(), 768);
+    for (int y = 0; y < h; y++) {
+        hex_line(f + y * w, w);
         frank_watchdog_feed();
     }
     printf("SHOT END\n");

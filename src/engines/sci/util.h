@@ -24,6 +24,8 @@
 #define SCI_UTIL_H
 
 #include "common/scummsys.h"
+#include "common/endian.h"
+#include "sci/sci.h"   // getSciVersion()
 
 namespace Sci {
 
@@ -34,7 +36,12 @@ void WRITE_SCIENDIAN_UINT16(void *ptr, uint16 val);
 
 // Wrappers for reading integer values for SCI1.1+.
 // Mac versions have big endian data for some fields.
-uint16 READ_SCI11ENDIAN_UINT16(const void *ptr);
+bool sci11IsMac();
+static inline uint16 READ_SCI11ENDIAN_UINT16(const void *ptr) {
+	if (getSciVersion() >= SCI_VERSION_1_1 && sci11IsMac())
+		return READ_BE_UINT16(ptr);
+	return READ_LE_UINT16(ptr);
+}
 uint32 READ_SCI11ENDIAN_UINT32(const void *ptr);
 void WRITE_SCI11ENDIAN_UINT16(void *ptr, uint16 val);
 

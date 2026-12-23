@@ -355,11 +355,19 @@ Common::SeekableReadStream *DataIO::getFile(const Common::String &name) {
 	}
 
 	// Else, try to open a matching plain file
-	Common::File f;
-	if (!f.open(name))
+	Common::File *f = new Common::File();
+	if (!f->open(name)) {
+		delete f;
 		return 0;
+	}
 
-	return f.readStream(f.size());
+	// FRANK: a small one in memory, as it was; a video (Woodruff's are 9 MB
+	// and more) from the card while it plays
+	if (f->size() > 256 * 1024)
+		return f;
+	Common::SeekableReadStream *data = f->readStream(f->size());
+	delete f;
+	return data;
 }
 
 byte *DataIO::getFile(const Common::String &name, int32 &size) {

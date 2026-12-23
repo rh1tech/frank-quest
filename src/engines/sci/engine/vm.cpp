@@ -457,17 +457,50 @@ static void callKernelFunc(EngineState *s, int kernelCallNr, int argc) {
 		s->_executionStack.pop_back();
 }
 
+// ExecStack nodes (vm.h). Deeper than the pool: the heap.
+#define EXEC_NODES 96
+#define EXEC_NODE_SIZE ((sizeof(Common::ListInternal::Node<ExecStack>) + 7) & ~7u)
+static byte s_execPool[EXEC_NODES * EXEC_NODE_SIZE] __attribute__((section(".psram_bss"), aligned(8)));
+static void *s_execFree;
+
+void execNodeReset() {
+	s_execFree = 0;
+	for (int i = EXEC_NODES - 1; i >= 0; i--) {
+		void *p = s_execPool + i * EXEC_NODE_SIZE;
+		*(void **)p = s_execFree;
+		s_execFree = p;
+	}
+}
+
+void *execNodeAlloc(size_t size) {
+	void *p = s_execFree;
+	if (!p) return malloc(size);
+	s_execFree = *(void **)p;
+	return p;
+}
+
+void execNodeFree(void *p) {
+	if (!p) return;
+	if ((byte *)p < s_execPool || (byte *)p >= s_execPool + sizeof(s_execPool)) {
+		free(p);
+		return;
+	}
+	*(void **)p = s_execFree;
+	s_execFree = p;
+}
+
 int readPMachineInstruction(const byte *src, byte &extOpcode, int16 opparams[4]) {
 	uint offset = 0;
 	extOpcode = src[offset++]; // Get "extended" opcode (lower bit has special meaning)
 	const byte opcode = extOpcode >> 1;	// get the actual opcode
 
-	memset(opparams, 0, 4*sizeof(int16));
+	opparams[0] = opparams[1] = opparams[2] = opparams[3] = 0;
 
-	for (int i = 0; g_sci->_opcode_formats[opcode][i]; ++i) {
+	const opcode_format *const format = g_sci->_opcode_formats[opcode];
+	for (int i = 0; format[i]; ++i) {
 		//debugN("Opcode: 0x%x, Opnumber: 0x%x, temp: %d\n", opcode, opcode, temp);
 		assert(i < 3);
-		switch (g_sci->_opcode_formats[opcode][i]) {
+		switch (format[i]) {
 
 		case Script_Byte:
 			opparams[i] = src[offset++];

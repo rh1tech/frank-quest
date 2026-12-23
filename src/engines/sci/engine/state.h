@@ -36,6 +36,7 @@ class WriteStream;
 #include "sci/sci.h"
 #include "sci/engine/file.h"
 #include "sci/engine/seg_manager.h"
+#include "sci/engine/vm.h"
 
 #include "sci/parser/vocabulary.h"
 
@@ -144,7 +145,7 @@ public:
 public:
 	/* VM Information */
 
-	Common::List<ExecStack> _executionStack; /**< The execution stack */
+	ExecStackList _executionStack; /**< The execution stack */
 	/**
 	 * When called from kernel functions, the vm is re-started recursively on
 	 * the same stack. This variable contains the stack base for the current vm.

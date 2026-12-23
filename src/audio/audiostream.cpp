@@ -63,7 +63,11 @@ static const StreamFileFormat STREAM_FILEFORMATS[] = {
 #ifdef USE_MAD
 	{ "MPEG Layer 3", ".mp3",  makeMP3Stream },
 #endif
-	{ "MPEG-4 Audio",   ".m4a",  makeQuickTimeStream },
+	// FRANK: no AAC decoder: such tracks are silent
+	{ "MPEG-4 Audio", ".m4a", [](Common::SeekableReadStream *in, DisposeAfterUse::Flag d) -> SeekableAudioStream * {
+		if (d == DisposeAfterUse::YES) delete in;
+		return nullptr;
+	} },
 };
 
 SeekableAudioStream *SeekableAudioStream::openStreamFile(const Common::String &basename) {

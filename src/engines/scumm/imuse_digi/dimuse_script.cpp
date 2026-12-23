@@ -305,6 +305,11 @@ int32 IMuseDigital::getPosInMs(int soundId) {
 	return 0;
 }
 
+bool IMuseDigital::usesResource(const byte *ptr) const {
+	Common::StackLock lock(_mutex, "IMuseDigital::usesResource()");
+	return _sound->usesResource(ptr);
+}
+
 int IMuseDigital::getSoundStatus(int soundId) const {
 	Common::StackLock lock(_mutex, "IMuseDigital::getSoundStatus()");
 	debug(5, "IMuseDigital::getSoundStatus(%d)", soundId);

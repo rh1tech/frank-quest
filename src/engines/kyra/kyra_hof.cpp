@@ -238,6 +238,9 @@ Common::Error KyraEngine_HoF::go() {
 		menuChoice = 1;
 	}
 
+	if (shouldQuit())	// FRANK: left during the intro: nothing is loaded to start with
+		return Common::kNoError;
+
 	_res->unloadAllPakFiles();
 
 	if (menuChoice != 4) {

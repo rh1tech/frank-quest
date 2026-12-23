@@ -521,6 +521,14 @@ bool ImuseDigiSndMgr::checkForProperHandle(SoundDesc *soundDesc) {
 	return false;
 }
 
+bool ImuseDigiSndMgr::usesResource(const byte *ptr) const {
+	for (int l = 0; l < MAX_IMUSE_SOUNDS; l++) {
+		if (_sounds[l].resPtr == ptr)
+			return true;
+	}
+	return false;
+}
+
 bool ImuseDigiSndMgr::isSndDataExtComp(SoundDesc *soundDesc) {
 	assert(checkForProperHandle(soundDesc));
 	return soundDesc->compressed;

@@ -18,7 +18,7 @@
 
 extern "C" {
 #include "fq_platform.h"
-#include "fui.h"
+#include "quest_ui.h"
 #include "frank/platform.h"
 }
 
@@ -32,6 +32,7 @@ extern "C" {
 #include "base/plugins.h"
 #include "common/fs.h"
 #include "common/archive.h"
+#include "common/memstream.h"
 
 // GOB Engine includes
 #include "gob/gob.h"
@@ -841,7 +842,10 @@ static void registerConfManDefaults() {
 
 // Dispatch a QuestGame to the engine launcher it belongs to. Returns true
 // if the engine reported success.
+static bool launchDetected(const QuestGame &g);
+
 static bool dispatchGame(const QuestGame &g) {
+    if (g.detected) return launchDetected(g);
     switch (g.engine) {
     case QuestEngine::Scumm:
         return launchScummGame(g.dirPath);
@@ -854,6 +858,7 @@ static bool dispatchGame(const QuestGame &g) {
         return launchGOBGameWithVersion(g.dirPath, (int)g.engineSubtype);
     case QuestEngine::Agi:
         return launchAGIGame(g.dirPath);
+    default: break;   // detected ones only
     }
     return false;
 }
@@ -896,15 +901,47 @@ static void teardownSingletons() {
 #endif
 }
 
-static const char *s_gameTitle;
 
-extern "C" const char *fq_game_title(void) {
-    return s_gameTitle;
-}
 
 // The OSystem and ScummVM's settings for one game, in the game's heap.
 // frank-sdk's crumbs: where a hang happened, reported by safe mode
 enum { CRUMB_LAUNCHER = 1, CRUMB_SESSION, CRUMB_GAME, CRUMB_TEARDOWN, CRUMB_OSYSTEM, CRUMB_HEAP };
+
+/* ---- ScummVM's tables, built in (engine_data.S) ---- */
+
+#ifdef FQ_FREEWARE   // not on the boards with 4 MB of flash
+#define TABLE(n) extern "C" const byte n[], n##_end[]
+TABLE(fq_kyra_dat);
+TABLE(fq_queen_tbl);
+TABLE(fq_lure_dat);
+TABLE(fq_drascula_dat);
+
+static const struct { const char *name; const byte *p, *end; } kTables[] = {
+    {"kyra.dat", fq_kyra_dat, fq_kyra_dat_end}, {"queen.tbl", fq_queen_tbl, fq_queen_tbl_end},
+    {"lure.dat", fq_lure_dat, fq_lure_dat_end}, {"drascula.dat", fq_drascula_dat, fq_drascula_dat_end}};
+
+class TablesArchive : public Common::Archive {
+    static int find(const Common::String &name) {
+        for (int i = 0; i < ARRAYSIZE(kTables); i++)
+            if (name.equalsIgnoreCase(kTables[i].name)) return i;
+        return -1;
+    }
+public:
+    bool hasFile(const Common::String &name) const { return find(name) >= 0; }
+    int listMembers(Common::ArchiveMemberList &list) const {
+        for (int i = 0; i < ARRAYSIZE(kTables); i++)
+            list.push_back(Common::ArchiveMemberPtr(new Common::GenericArchiveMember(kTables[i].name, this)));
+        return ARRAYSIZE(kTables);
+    }
+    const Common::ArchiveMemberPtr getMember(const Common::String &name) const {
+        return Common::ArchiveMemberPtr(new Common::GenericArchiveMember(name, this));
+    }
+    Common::SeekableReadStream *createReadStreamForMember(const Common::String &name) const {
+        const int i = find(name);
+        return i < 0 ? nullptr : new Common::MemoryReadStream(kTables[i].p, (uint32)(kTables[i].end - kTables[i].p));
+    }
+};
+#endif
 
 static void sessionBegin() {
     frank_crumb(CRUMB_SESSION, 0);
@@ -913,6 +950,9 @@ static void sessionBegin() {
     g_system->initBackend();
     g_system->initSize(320, 200, nullptr);
     registerConfManDefaults();
+#ifdef FQ_FREEWARE
+    SearchMan.add("frank-tables", new TablesArchive, -10);   // a game folder's own file comes first
+#endif
 }
 
 // Every trace of the game gone: the singletons, the OSystem, then the whole
@@ -931,20 +971,224 @@ static void sessionEnd() {
     fq_input_flush();
 }
 
-static QuestGame s_games[64];
-static fui_game_t s_list[64];
-static int s_count, s_cur = -1, s_next = -1;
+/* ---- the games ScummVM's own tables know: any folder name ----
+ *
+ * What a folder holds is kept in /quest/frank-quest.lst (folder|engine|
+ * gameid|title), so only a new folder is looked at. One with no game in it
+ * is kept as engine 0, with this version and the number of its files: looked
+ * at again when either changes. */
 
-// F11 over a running game (rp2350-system.cpp): the list over the paused
-// game. -1: back to the game (Esc, or the same game chosen); else the game
-// to start instead, which the caller quits the running one for.
-extern "C" int fq_game_list_in_game(void) {
-    if (s_count <= 0) return -1;
-    const int sel = fui_launcher(s_list, s_count, s_cur, true);
-    if (sel < 0 || sel == s_cur) return -1;
-    s_next = sel;
-    return sel;
+struct Known {
+    char dir[48], gameid[16], title[48];
+    uint8_t engine;   // QuestEngine; 0: nothing found (gameid: filesMark())
+};
+#ifdef FQ_FREEWARE
+static const int kEnginesBuilt = 10;
+#else
+static const int kEnginesBuilt = 5;   // a card from a larger board: looked at again
+#endif
+static Known s_known[64] __attribute__((section(".psram_bss")));
+static int s_nknown = -1;
+#define KNOWN_FILE "/quest/frank-quest.lst"
+
+static void knownLoad() {
+    s_nknown = 0;
+    CabalFile *f = cabal_file_open(KNOWN_FILE);
+    if (!f) return;
+    static char buf[8192] __attribute__((section(".psram_bss")));
+    const int n = (int)cabal_file_read(f, buf, sizeof(buf) - 1);
+    cabal_file_close(f);
+    buf[n > 0 ? n : 0] = 0;
+    for (char *l = strtok(buf, "\r\n"); l && s_nknown < 64; l = strtok(nullptr, "\r\n")) {
+        Known &k = s_known[s_nknown];
+        int e = 0;
+        if (sscanf(l, "%47[^|]|%d|%15[^|]|%47[^|]", k.dir, &e, k.gameid, k.title) == 4 && e >= 0 && e <= kEnginesBuilt) {
+            k.engine = (uint8_t)e;
+            s_nknown++;
+        }
+    }
 }
+
+static void knownSave() {
+    CabalFile *f = cabal_file_open_write(KNOWN_FILE);
+    if (!f) return;
+    char l[160];
+    for (int i = 0; i < s_nknown; i++) {
+        const Known &k = s_known[i];
+        const int n = snprintf(l, sizeof(l), "%s|%d|%s|%s\n", k.dir, k.engine, k.gameid, k.title);
+        cabal_file_write(f, l, (uint32_t)n);
+    }
+    cabal_file_close(f);
+}
+
+static void knownForget(const char *dir) {
+    for (int i = 0; i < s_nknown; i++)
+        if (!strcmp(s_known[i].dir, dir)) {
+            memmove(&s_known[i], &s_known[i + 1], (s_nknown - i - 1) * sizeof(Known));
+            s_nknown--;
+            knownSave();
+            return;
+        }
+}
+
+static uint8_t engineOf(const char *name) {
+    static const struct { const char *part; QuestEngine e; } t[] = {
+        {"SCUMM", QuestEngine::Scumm}, {"SCI", QuestEngine::Sci}, {"Kyra", QuestEngine::Kyra},
+        {"Gob", QuestEngine::Gob}, {"AGI", QuestEngine::Agi},
+        {"Steel Sky", QuestEngine::Sky}, {"Amazon Queen", QuestEngine::Queen}, {"Lure", QuestEngine::Lure},
+        {"Drascula", QuestEngine::Drascula}, {"Dream", QuestEngine::DreamWeb}};
+    for (const auto &x : t)
+        if (strstr(name, x.part)) return (uint8_t)x.e;
+    return 0;
+}
+
+// "The Curse of Monkey Island (Demo/Windows/English)" -> "Curse of Monkey
+// Island (Demo)"
+static void shortTitle(const char *d, char *out, size_t n) {
+    if (!strncmp(d, "The ", 4)) d += 4;
+    const char *p = strstr(d, " (");   // the first: "(Demo/DOS/English (US))"
+    if (p) p++;
+    const bool demo = p && strstr(p, "Demo");
+    int len = p ? (int)(p - d) : (int)strlen(d);
+    while (len > 0 && d[len - 1] == ' ') len--;
+    const char *c0 = strstr(d, ": ");   // "King's Quest VI: Heir Today...": the number says it
+    if (c0 && c0 > d && c0 - d < len && strchr("0123456789IVX", c0[-1])) len = (int)(c0 - d);
+    const int most = (int)n - 1 - (demo ? 7 : 0);
+    if (len > most) len = most;
+    snprintf(out, n, "%.*s%s", len, d, demo ? " (Demo)" : "");
+    for (char *c = out; *c; c++)
+        if (*c == '|') *c = ' ';
+}
+
+static void lookAt(Known &k) {
+    char path[64];
+    snprintf(path, sizeof(path), "/quest/%s", k.dir);
+    ConfMan.set("path", path);
+    Common::FSNode dir(path);
+    Common::FSList files;
+    if (!dir.isDirectory() || !dir.getChildren(files, Common::FSNode::kListAll) || files.empty()) return;
+    const EnginePlugin::List &plugins = EngineMan.getPlugins();
+    for (EnginePlugin::List::const_iterator it = plugins.begin(); it != plugins.end(); ++it) {
+        const GameList found = (**it)->detectGames(files);
+        if (found.empty()) continue;
+        const GameDescriptor &g = found[0];
+        printf("Detector: %s: %s: %s, %s\n", path, (*it)->getName(), g.getGameID().c_str(), g.getDescription().c_str());
+        k.engine = engineOf((*it)->getName());
+        snprintf(k.gameid, sizeof(k.gameid), "%s", g.getGameID().c_str());
+        shortTitle(g.getDescription().c_str(), k.title, sizeof(k.title));
+        return;
+    }
+}
+
+// "3.00/14": this version, and how many files are in the folder
+static void filesMark(const char *dir, char mark[16]) {
+    char path[64];
+    snprintf(path, sizeof(path), "/quest/%s", dir);
+    int n = 0;
+    if (CabalDir *d = cabal_dir_open(path)) {
+        CabalDirEntry e;
+        while (cabal_dir_read(d, &e)) n++;
+        cabal_dir_close(d);
+    }
+    snprintf(mark, 16, "%s/%d", FQ_VERSION, n);
+}
+
+static bool s_looking;   // a session for the detectors is open
+
+bool frank_quest_detect(const char *dir, QuestGame *g) {
+    if (s_nknown < 0) knownLoad();
+    if (strlen(dir) >= sizeof(s_known[0].dir)) return false;
+    Known *k = nullptr;
+    for (int i = 0; i < s_nknown; i++)
+        if (!strcmp(s_known[i].dir, dir)) k = &s_known[i];
+    if (k && !k->engine) {
+        char mark[16];
+        filesMark(dir, mark);
+        if (strcmp(mark, k->gameid)) {
+            knownForget(dir);
+            k = nullptr;
+        }
+    }
+    if (!k) {
+        if (s_nknown >= 64) return false;
+        k = &s_known[s_nknown++];
+        memset(k, 0, sizeof(*k));
+        strcpy(k->dir, dir);
+        if (!s_looking) {
+            // the menus' page is on screen, in the whole block: no screen for
+            // this session, and none of its memory there
+            frank_crumb(CRUMB_SESSION, 0);
+            fq_heap_session(true);
+            fq_heap_big(true);
+            g_system = new OSystem_RP2350();
+            g_system->initBackend();
+            registerConfManDefaults();
+            PluginManager::instance().loadAllPlugins();
+            s_looking = true;
+        }
+        quest_ui_looking(dir);
+        lookAt(*k);
+        if (!k->engine) {
+            filesMark(dir, k->gameid);
+            strcpy(k->title, "-");
+        }
+        knownSave();
+    }
+    if (!k->engine) return false;
+    snprintf(g->displayName, sizeof(g->displayName), "%s", k->title);
+    snprintf(g->engineHint, sizeof(g->engineHint), "%s", k->gameid);
+    g->engine = (QuestEngine)k->engine;
+    g->detected = true;
+    return true;
+}
+
+// As scummvm's base/main.cpp runs a game: the engine's plugin makes it
+static bool launchDetected(const QuestGame &g) {
+    ConfMan.set("path", g.dirPath);
+    ConfMan.setActiveDomain(gameDomain(g.dirPath));
+    ConfMan.set("path", g.dirPath);
+    ConfMan.set("gameid", g.engineHint);
+    ConfMan.setInt("music_volume", fq_cfg.music);
+    ConfMan.setInt("sfx_volume", fq_cfg.sfx);
+    ConfMan.setInt("speech_volume", fq_cfg.speech);
+    ConfMan.setBool("subtitles", fq_cfg.subtitles != 0);
+    ConfMan.setInt("talkspeed", fq_cfg.talkspeed);
+    ConfMan.setBool("object_labels", true);
+    ConfMan.registerDefault("original_gui", false);
+    ConfMan.registerDefault("dump_scripts", false);
+    ConfMan.registerDefault("demo_mode", false);
+    ConfMan.registerDefault("boot_param", 0);
+    ConfMan.registerDefault("save_slot", -1);
+    ConfMan.registerDefault("dimuse_tempo", 10);
+    ConfMan.registerDefault("tempo", 0);
+    ConfMan.registerDefault("easter_egg", "");
+    ConfMan.registerDefault("opl_driver", "auto");
+    static const char *const kOff[] = {"prefer_digitalsfx", "originalsaveload", "enable_black_lined_video", "windows_cursors",
+                                       "silver_cursors", "enable_high_resolution_graphics", "disable_dithering", "native_fb01",
+                                       "use_cdaudio", "copy_protection"};
+    for (const char *off : kOff)
+        ConfMan.registerDefault(off, false);
+    PluginManager::instance().loadAllPlugins();
+
+    const EnginePlugin *plugin = nullptr;
+    EngineMan.findTarget(gameDomain(g.dirPath), &plugin);   // by the domain's "gameid"
+    ::Engine *engine = nullptr;
+    Common::Error err = plugin ? (*plugin)->createInstance(g_system, &engine) : Common::Error(Common::kUnsupportedGameidError);
+    if (err.getCode() != Common::kNoError || !engine) {
+        printf("Launch: %s is not in %s any more (%s)\n", g.engineHint, g.dirPath, err.getDesc().c_str());
+        knownForget(strrchr(g.dirPath, '/') + 1);
+        return false;
+    }
+    engine->initializePath(Common::FSNode(g.dirPath));
+    err = engine->run();
+    printf("%s: finished with code %d (%s)\n", g.engineHint, err.getCode(), err.getDesc().c_str());
+    delete engine;
+    return err.getCode() == Common::kNoError;
+}
+
+static QuestGame s_games[64] __attribute__((section(".psram_bss")));
+static quest_game_t s_list[64] __attribute__((section(".psram_bss")));
+static int s_count;
 
 // The game list, after the welcome screen; and again after every game.
 extern "C" void frank_quest_run(void) {
@@ -952,30 +1196,31 @@ extern "C" void frank_quest_run(void) {
     int sel = 0;
     bool first = true;
     for (;;) {
-        const int count = frank_quest_scan_games(s_games, 64);
-        printf("FRANK Quest: %d game(s) under /quest\n", count);
-        if (count == 0) {
-            fui_error("NO GAMES FOUND", "Copy each game to its own folder", "under /quest on the SD card");
+        s_count = frank_quest_scan_games(s_games, 64);
+        if (s_looking) {
+            sessionEnd();
+            fq_heap_big(false);
+            s_looking = false;
+        }
+        printf("FRANK Quest: %d game(s) under /quest\n", s_count);
+        if (s_count == 0) {
+            quest_ui_wait("No games found", "Copy each game to its own folder under /quest on the SD card,",
+                          "named as the README says: /quest/mi1, /quest/kq5 ...", "Any key: look again", nullptr);
             continue;
         }
-        for (int i = 0; i < count; i++) {
-            s_list[i].name = s_games[i].displayName;
+        for (int i = 0; i < s_count; i++) {
+            const char *slash = strrchr(s_games[i].dirPath, '/');
+            s_list[i].label = s_games[i].displayName;
             s_list[i].tag = frank_quest_engine_tag(s_games[i].engine);
-            s_list[i].dir = s_games[i].dirPath;
+            s_list[i].id = slash ? slash + 1 : s_games[i].dirPath;
+            // a detected one by its gameid: its folder may be called anything
+            quest_info(s_games[i].detected ? s_games[i].engineHint : s_list[i].id, &s_list[i].year, &s_list[i].studio,
+                       &s_list[i].desc);
             if (first && fq_cfg.last_game[0] && !strcmp(s_games[i].dirPath, fq_cfg.last_game)) sel = i;
         }
         first = false;
-        s_count = count;
-        if (s_next >= 0 && s_next < count) {   // chosen from F11's list over the last game
-            sel = s_next;
-            fui_loading(s_list[sel].name);
-        } else {
-            frank_crumb(CRUMB_LAUNCHER, 0);
-            sel = fui_launcher(s_list, count, sel, false);
-        }
-        s_next = -1;
-        s_cur = sel;
-        frank_boot_ok();   // the launcher was up: this boot counts as good
+        frank_crumb(CRUMB_LAUNCHER, 0);
+        sel = quest_ui_list(s_list, s_count, sel);
 
         const QuestGame &g = s_games[sel];
         {   // also clears a new clock's trial mark: the launcher was up
@@ -983,14 +1228,14 @@ extern "C" void frank_quest_run(void) {
             fq_cfg_save();
         }
         printf("FRANK Quest: launching %s (engine=%d path=%s)\n", g.displayName, (int)g.engine, g.dirPath);
-        s_gameTitle = g.displayName;
         sessionBegin();
+        quest_ui_playing(s_list, s_count, sel);
         frank_heap_report();
         frank_crumb(CRUMB_GAME, (uint32_t)g.engine);
         const bool ok = dispatchGame(g);
         printf("FRANK Quest: game %s\n", ok ? "completed cleanly" : "dispatch failed");
         frank_heap_report();
-        s_gameTitle = nullptr;
+        if (quest_ui_next() < 0) quest_ui_keep_picture();
         sessionEnd();
     }
 }

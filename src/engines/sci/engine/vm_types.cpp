@@ -28,6 +28,7 @@
 
 namespace Sci {
 
+#ifdef ENABLE_SCI32
 SegmentId reg_t::getSegment() const {
 	if (getSciVersion() <= SCI_VERSION_2_1) {
 		return _segment;
@@ -64,6 +65,7 @@ void reg_t::setOffset(uint32 offset) {
 		_segment = ((offset & 0x30000) >> 2) | (_segment & 0x3FFF);
 	}
 }
+#endif
 
 reg_t reg_t::lookForWorkaround(const reg_t right, const char *operation) const {
 	SciTrackOriginReply originReply;

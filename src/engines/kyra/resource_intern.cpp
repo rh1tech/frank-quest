@@ -28,7 +28,6 @@
 #include "common/substream.h"
 
 extern "C" void enable_alloc_trace(void);
-extern "C" void psram_print_status(void);
 
 namespace Kyra {
 

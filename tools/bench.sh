@@ -24,5 +24,5 @@ while [ $t -lt "$SECS" ]; do
     t=$((t + 10))
     [ $((t % 20)) -lt 10 ] && steps+=(shot "$OUT/game${N}_$t.png")
 done
-steps+=(shot "$OUT/game${N}_end.png" tap 44 wait 5)
-python3 tools/fq.py "${steps[@]}" 2>&1 | grep -E "perf:|shot:|launching|rror|ssert|out of memory|FAIL|finished"
+steps+=(cmd mem shot "$OUT/game${N}_end.png" down e0 down e2 tap 4c up e2 up e0 wait 5)   # Ctrl+Alt+Del: back to the list
+python3 tools/fq.py "${steps[@]}" 2>&1 | grep -E "perf:|heap:|shot:|launching|rror|ssert|out of memory|FAIL|finished"

@@ -75,7 +75,7 @@ enum SaidWord {
 //   n-ary tree implemented in terms of a binary tree.
 //   (Together with _parserNodes in Vocabulary)
 
-static ParseTreeNode said_tree[VOCAB_TREE_NODES];
+static ParseTreeNode said_tree[VOCAB_TREE_NODES] __attribute__((section(".psram_bss")));
 
 typedef int wgroup_t;
 typedef int said_spec_t;

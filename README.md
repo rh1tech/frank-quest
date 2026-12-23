@@ -2,7 +2,7 @@
 
 Official page: **[frank.rh1.tech](https://frank.rh1.tech/)** — hub for all FRANK boards and firmware.
 
-A ScummVM adventure-game engine running on the RP2350, on [frank-sdk](https://github.com/rh1tech/frank-sdk): HDMI (with sound), VGA or composite video, I2S/PWM/HDMI audio, USB and PS/2 input, an SD card game launcher and an in-game settings window.
+A ScummVM adventure-game engine running on the RP2350, on [frank-sdk](https://github.com/rh1tech/frank-sdk): HDMI (with sound), VGA or composite video, I2S/PWM/HDMI audio, USB and PS/2 input, an SD card game list and 640x480 menus over the paused game.
 
 Derived from [Cabal](https://github.com/project-cabal/cabal), a community-maintained fork of [ScummVM](https://www.scummvm.org/) by Eugene Sandulenko, Max Horn, Travis Howell and many others.
 
@@ -11,15 +11,15 @@ Derived from [Cabal](https://github.com/project-cabal/cabal), a community-mainta
 | | |
 |---|---|
 | ![Welcome](screenshots/welcome.png) | ![Game list](screenshots/launcher.png) |
-| Welcome screen with the boot log | Game list (F11) |
-| ![Settings, sound](screenshots/settings_sound.png) | ![Settings, game](screenshots/settings_game.png) |
-| Settings window (F12) over Full Throttle | Saving and loading from the settings |
+| Welcome screen | The game list, each game at the scene it was left at |
+| ![Paused](screenshots/paused.png) | ![Settings](screenshots/settings.png) |
+| F12 over a paused game | The settings |
+| ![Save slots](screenshots/slots.png) | ![Full Throttle](screenshots/throttle.png) |
+| Save slots with pictures | Full Throttle (SCUMM v7) |
 | ![Gobliiins](screenshots/gobliins.png) | ![Legend of Kyrandia](screenshots/kyra.png) |
 | Gobliiins (GOB) | Legend of Kyrandia (KYRA) |
-| ![Leisure Suit Larry](screenshots/larry.png) | ![Full Throttle](screenshots/throttle.png) |
-| Leisure Suit Larry (SCI) | Full Throttle (SCUMM v7) |
-| ![Full Throttle](screenshots/throttle2.png) | |
-| Full Throttle, action sequence | |
+| ![Leisure Suit Larry](screenshots/larry.png) | ![Full Throttle](screenshots/throttle2.png) |
+| Leisure Suit Larry (SCI) | Full Throttle, an action sequence |
 
 ## Supported engines
 
@@ -27,11 +27,12 @@ Derived from [Cabal](https://github.com/project-cabal/cabal), a community-mainta
 |---------|-------|
 | AGI     | Sierra AGI titles (King's Quest I–III, Space Quest I–II, Leisure Suit Larry I, Police Quest I, Manhunter, Mixed-Up Mother Goose, ...) |
 | SCI     | Sierra SCI0 / SCI1 titles (King's Quest IV–VI, Space Quest III–V, Leisure Suit Larry II–V, Police Quest II–III, Quest for Glory I–III, ...) |
-| SCUMM   | Lucasfilm SCUMM v1–v7 (Maniac Mansion, Zak McKracken, Indiana Jones and the Last Crusade, Loom, The Secret of Monkey Island, Monkey Island 2, Indiana Jones and the Fate of Atlantis, Day of the Tentacle, Sam & Max Hit the Road, Full Throttle) |
+| SCUMM   | Lucasfilm SCUMM v1–v8 (Maniac Mansion, Zak McKracken, Indiana Jones and the Last Crusade, Loom, The Secret of Monkey Island, Monkey Island 2, Indiana Jones and the Fate of Atlantis, Day of the Tentacle, Sam & Max Hit the Road, Full Throttle, The Dig, The Curse of Monkey Island) |
 | GOB     | Coktel Vision games (Gobliiins, Gobliins 2, Goblins 3, Bargon Attack, Lost in Time, Ween, ...) |
 | KYRA    | Westwood Studios Kyrandia 1 (Legend of Kyrandia) and Hand of Fate |
+| SKY, QUEEN, LURE, DRAS, DREAM | The games their makers gave away: Beneath a Steel Sky, Flight of the Amazon Queen, Lure of the Temptress, Drascula, DreamWeb. ScummVM's site has them. Not on M1 and OP (4 MB of flash) |
 
-> SCUMM v7's Full Throttle works (iMUSE Digital + SMUSH). The Dig and Curse of Monkey Island (SCUMM v7/v8) are not yet built.
+> The Curse of Monkey Island runs in its own 640x480, videos included. Sierra's SCI2 and later games (King's Quest VII, Gabriel Knight, Space Quest 6, the full Quest for Glory IV and Police Quest IV) are not built.
 
 ## Hardware platform
 
@@ -48,9 +49,12 @@ picture and 8 MB of PSRAM:
 | `FZ`  | FRANK Z0 | HDMI | HDMI, TLV320, PCM5122 HAT |
 | `FN`  | FRANK Nano | HDMI | HDMI |
 | `Z0`  | Waveshare RP2350-PiZero | HDMI | HDMI, PCM5122 HAT, I2S, PWM |
-| `PC`  | Olimex PICO-PC + Pico 2 | HDMI, VGA | HDMI, PWM |
+| `OP`  | Olimex PICO-PC + Pico 2 | HDMI, VGA | HDMI, PWM |
 | `OL`  | Olimex RP2350pc | HDMI | HDMI, ES8311 |
 | `AF`  | Adafruit Fruit Jam | HDMI | HDMI, TLV320 |
+| `PB`  | see `frank-sdk/docs/boards/` | HDMI, VGA, composite (one pin) | the board's |
+
+Only the M2's HDMI image is tested on hardware; the others are built.
 
 Pins live only in `frank-sdk/boards/*.yaml` (tables in `frank-sdk/docs/boards/`).
 
@@ -64,18 +68,21 @@ Pins live only in `frank-sdk/boards/*.yaml` (tables in `frank-sdk/docs/boards/`)
   their palette; the game's screen surface is in SRAM too. Only the rows that changed
   since a buffer was last shown are copied into it, and a frame with nothing new is not
   composed at all.
+- **Menus**: 640x480 in the same SRAM. Over a game its buffers and screen are put aside in
+  the PSRAM and come back when the menu closes.
 - **Sound**: mixed at 22050 Hz (or 44100, a setting) and filtered up to 44.1 kHz, out
   through HDMI (data islands), the board's I2S DAC or codec, or PWM.
-- **Memory**: every allocation a game makes goes to its own PSRAM heap (7.5 MB), which is
+- **Memory**: every allocation a game makes goes to its own PSRAM heap (6.7 MB), which is
   made anew when the game ends: the next game starts on a clean heap, without a reboot.
 
 ## Features
 
-- Welcome screen with the boot log, and a game launcher in the look of the adventure
-  games it starts (a night over Daventry and Melee Island, palette-cycled stars and sea)
-- **F11**: the game list over the paused game: Esc goes back to it, another game starts instead (Ctrl+Alt+Del leaves for the list)
-- **F12**: the settings window over the paused game: sound output and volumes, subtitles
-  and text speed, saving and loading, mouse and gamepad speed, frame counter, CPU clock
+- A game list with each game's facts and the scene it was last left at
+- **F12**: the menu over the paused game: save and load in nine slots with pictures, the
+  settings, the game list. **F11**: straight to the list; Esc goes back to the game, another
+  game starts instead (Ctrl+Alt+Del leaves for the list)
+- CRT looks (scanlines, aperture grille; HDMI on the HSTX boards), full-height 4:3 picture
+- A game can start by itself at power-on
 - HDMI with sound, VGA (HSTX or PIO) and composite builds
 - USB keyboards, mice and gamepads (also through a hub), PS/2 keyboard and mouse, NES/SNES
   pads; a gamepad moves the pointer and clicks
@@ -95,21 +102,23 @@ Pins live only in `frank-sdk/boards/*.yaml` (tables in `frank-sdk/docs/boards/`)
 
 1. Format an SD card as FAT32 or exFAT.
 2. Create a top-level directory called `quest`.
-3. Copy each game's data files into a subdirectory of `quest/`. The subdirectory name has to match one of the names below, otherwise the launcher won't pick it up.
+3. Copy each game's data files into a subdirectory of `quest/`. Any name will do; a game's saves are named after its folder.
 4. Insert the SD card and power on the device.
 
 ### Game directory names
 
-The selector matches each `quest/<dir>` against the table below. The first matching entry wins, so when there are several aliases for the same game, the first one is the canonical pick. Names are case-insensitive.
+A folder with one of the names below is taken for that game at once. Any other is looked at with ScummVM's own detectors, which know most releases, demos and translations by their files: once for each new folder, and what was found is kept in `quest/frank-quest.lst` (delete it to have all of them looked at again). Prefer another name for an unusual release: the detectors know its version, the table assumes the usual one. Names are case-insensitive.
+
+The tables ScummVM's engines need besides the games' files (`kyra.dat`, `queen.tbl`, `lure.dat`, `drascula.dat`) are built in. Not on M1 and OP: their 4 MB of flash have no room for these tables and the five freeware engines, so Kyrandia needs its `kyra.dat` in the game's folder there. A Mac's `._` files on the card are ignored.
 
 #### SCUMM (LucasArts)
 
 | Directory     | Game                                          | Notes |
 |---------------|-----------------------------------------------|-------|
-| `mi1`         | Monkey Island 1 (VGA floppy)                  | needs `000.LFL` |
-| `mi1ega`      | Monkey Island 1 (EGA floppy)                  | needs `000.LFL` |
+| `mi1`         | Monkey Island (VGA floppy)                  | needs `000.LFL` |
+| `mi1ega`      | Monkey Island (EGA floppy)                  | needs `000.LFL` |
 | `loom`        | Loom (VGA)                                    | needs `000.LFL` |
-| `mi1cd` or `monkey` | Monkey Island 1 (CD talkie)             | needs `monkey.000` |
+| `mi1cd` or `monkey` | Monkey Island (CD talkie)             | needs `monkey.000` |
 | `mi2` or `monkey2` | Monkey Island 2: LeChuck's Revenge       | needs `monkey2.000` |
 | `atlantis` or `indy4` | Indiana Jones and the Fate of Atlantis | needs `atlantis.000` |
 | `dott` or `tentacle` | Day of the Tentacle                    | needs `tentacle.000` |
@@ -194,17 +203,16 @@ SD:/
     │   ├── resource.map
     │   └── ...
     └── kyra1/         ← Legend of Kyrandia 1
-        ├── kyra.dat
+        ├── GEMCUT.PAK
         └── ...
 ```
 
 ### Boot flow
 
-1. **Welcome screen.** The title, the boot log (board, clocks, SD card, sound) in a framed
-   dialog. Any key skips it (Settings > Display > Skip welcome skips it for good).
+1. **Welcome screen.** Any key skips it (Settings > System > Welcome screen turns it off).
 2. **Game list.** Every game found under `/quest`, its engine beside it. Up/Down, Page
-   Up/Down, Home/End or the first letter of a name to choose, **Enter** or a click to play,
-   **F12** for the settings. The game played last is selected at power-on.
+   Up/Down, Home/End, the first letter of a name or the mouse to choose, **Enter** or a click to
+   play, **F12** for the settings. The game played last is selected at power-on.
 3. **Game.** The chosen ScummVM engine runs; **F11** shows the list over it (Esc returns to the game).
 
 ### In-game
@@ -213,25 +221,26 @@ SD:/
 |----------------------|--------|
 | Cursor keys / mouse  | Game input (engine-specific) |
 | Esc                  | Skip dialogue / cutscene |
-| F12                  | Settings window (the game pauses) |
+| F12                  | Menu: resume, save, load, settings, game list |
 | F11                  | Game list over the paused game: Esc returns, Enter on another game switches |
 | Ctrl+Alt+Del         | Leave the game for the game list |
 
 Gamepad: the d-pad or the left stick moves the pointer, A is the left button, B the right
-one, Start is Esc, Select opens the settings, Y is `.` (skip a line), X is Enter, LB is F9
+one, Start is Esc, Select opens the menu, Y is `.` (skip a line), X is Enter, LB is F9
 and RB F5 (SCUMM's own menu).
 
 ### Settings (F12)
 
 | Page     | Settings |
 |----------|----------|
-| Sound    | Master volume, music, effects, speech, the output (Auto, HDMI, I2S DAC, PWM, speaker, headphones, DAC HAT: switched at once), mixer rate |
-| Game     | Subtitles, text speed, save and load (slots 1-9), back to the game list |
+| Picture  | CRT effect, scanline strength, full height, frame counter |
+| Sound    | Output (Auto, HDMI, I2S DAC, PWM, speaker, headphones, HAT), volume, music, effects, speech, mixer rate |
+| Game     | Subtitles, text speed |
 | Controls | Mouse speed, gamepad pointer speed |
-| Display  | Frame counter, skip the welcome screen |
-| System   | CPU clock (from the next start; a clock that fails falls back by itself), about, restart |
+| System   | CPU, PSRAM and flash clocks (from the next start; clocks that fail fall back by themselves), welcome screen, start at boot, restart, clocks, memory and version |
 
-*Save settings* writes them to `/quest/frank-quest.ini`.
+They are kept in `/quest/frank-quest.ini`. The pictures of the list and the slots are
+`/quest/saves/*.pic`; deleting them does no harm.
 
 ## Building
 
@@ -248,8 +257,8 @@ and RB F5 (SCUMM's own menu).
 ./build.sh M2 hid                  # M2, the release build: USB is the keyboard/mouse/pad host
 ./build.sh M2 hid -DFRANK_VIDEO_OUT=vga
 ./build.sh M2 hid -DFRANK_VIDEO_OUT=composite
-./build.sh M1 hid                  # any board: M1 M2 NA NB FZ FN Z0 PC TW AF OL
-./build.sh M2 -DFQ_OVERCLOCK=OFF   # 378 MHz instead of 504
+./build.sh M1 hid                  # any board: M1 M2 NA NB FZ FN Z0 OP AF OL PB
+./build.sh M2 -DFQ_MHZ=378         # 378 MHz instead of 504
 CLEAN=1 ./build.sh M2              # start the build directory over
 ```
 
@@ -290,23 +299,31 @@ Commands: `perf` (frames a second, core 0's idle time, the mixer's share of core
 ### Device won't boot / blank HDMI
 
 - Check the board has 8 MB PSRAM and that the image is for your board (its name starts with the board's id).
-- A monitor that shows nothing with HDMI sound: hold **DEL** at power-on (or press it on the welcome screen or the game list). The picture becomes plain DVI and the sound moves to the board's DAC, saved for later boots; Settings > Sound > Output brings HDMI sound back.
-- Try 378 MHz: Settings > System > CPU clock, or `./build.sh M2 hid -DFQ_OVERCLOCK=OFF`.
+- A monitor that shows nothing with HDMI sound: hold **DEL** at power-on. The picture becomes plain DVI and the sound moves to the board's DAC, saved for later boots; Settings > Sound > Output brings HDMI sound back.
+- Try 378 MHz: Settings > System > CPU clock, or `./build.sh M2 hid -DFQ_MHZ=378`.
 
 ### USB keyboard / mouse not detected
 
-- Use a release (`hid`) build: on M1/M2/PC/Z0 the native USB port is either the console
+- Use a release (`hid`) build: on M1/M2/OP/Z0 the native USB port is either the console
   (bench builds) or the USB host (release builds), never both. PS/2 works in both.
 
 ### A game doesn't appear in the selector
 
-- The directory name has to match the table in [Game directory names](#game-directory-names) above.
-- For SCUMM titles, the listed probe file (`000.LFL`, `monkey.000`, `tentacle.000`, ...) has to be present and readable.
+- The game's files go right into its folder under `quest/`, not into a folder in that folder.
+- ScummVM's detectors have to know the release. With one of the names in [Game directory names](#game-directory-names) it is started without them.
+
+### A game has no speech or effects
+
+- Copies packed for ScummVM on a computer often have their sound recompressed (`.fla`, `.ogg`, `.mp3`, `.sof`, `.so3`): not played here. Use the files of the original disc.
+
+### "The game stopped"
+
+- The engine gave up; the page says why, usually a file that is missing or damaged. Any key restarts to the list.
 - A bench build's console logs each scanned directory (`~C ls /quest~` lists the folder).
 
 ### Slow boot or game scan
 
-- Keep `quest/` reasonable. The selector enumerates the SD card on every boot and probes every subdirectory.
+- A new folder takes a second or so, once.
 
 ## License
 
@@ -331,14 +348,16 @@ Selected non-Cabal third-party components carry their own headers:
 | Component                            | Path                          | License |
 |--------------------------------------|-------------------------------|---------|
 | frank-sdk (board support, drivers)   | `frank-sdk/`                  | MIT, third-party parts under their own (see its LICENSE) |
+| Inter (the menus' text)              | `fonts/Inter*.ttf`, `src/ui/fonts/` | SIL OFL 1.1 ([fonts/OFL.txt](fonts/OFL.txt)) |
+| Risque (the logo)                    | `fonts/Risque-Regular.ttf`, `src/ui/fonts/logo_masks.h` | SIL OFL 1.1 ([fonts/OFL-Risque.txt](fonts/OFL-Risque.txt)) |
 | 6x8 font (frank-msx)                 | `src/ui/font6x8.c`            | GPL-3.0-or-later |
 
 ## Acknowledgments
 
 | Project | Author(s) | License | Used for |
 |---------|-----------|---------|----------|
-| [Cabal](https://github.com/project-cabal/cabal) | Project Cabal contributors | GPL-2.0-or-later | Engine code (AGI, SCI, SCUMM, GOB, KYRA) and ScummVM common runtime |
-| [ScummVM](https://www.scummvm.org/) | The ScummVM team | GPL-2.0-or-later | Upstream of Cabal: adventure-game engines, common runtime, GUI |
+| [Cabal](https://github.com/project-cabal/cabal) | Project Cabal contributors | GPL-2.0-or-later | Engine code (AGI, SCI, SCUMM, GOB, KYRA, SKY, QUEEN, LURE, DRASCULA, DREAMWEB) and ScummVM common runtime |
+| [ScummVM](https://www.scummvm.org/) | The ScummVM team | GPL-2.0-or-later | Upstream of Cabal: adventure-game engines, common runtime, GUI; the engines' data tables (`dists/engine-data`, from 1.9.0) |
 | [frank-sdk](https://github.com/rh1tech/frank-sdk) | Mikhail Matveev and its sources | MIT | Boards, clocks, PSRAM, video, sound, SD card, USB, PS/2, recovery |
 | [Raspberry Pi Pico SDK](https://github.com/raspberrypi/pico-sdk) | Raspberry Pi Foundation | BSD-3-Clause | HAL, HSTX, PIO, DMA, multicore |
 | [TinyUSB](https://github.com/hathach/tinyusb) | Ha Thach | MIT | USB host (in frank-sdk) |

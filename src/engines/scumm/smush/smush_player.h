@@ -73,6 +73,10 @@ private:
 	bool _endOfFile;
 
 	byte *_dst;
+	// FRANK: codec 47's frame, not yet copied to _dst: only text, STOR and
+	// the end of the video need it there
+	const byte *_unsynced;
+	void syncDst();
 	bool _updateNeeded;
 	bool _warpNeeded;
 	int _palDirtyMin, _palDirtyMax;

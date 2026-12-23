@@ -131,38 +131,29 @@ byte getSpecialID(const GameFlags &flags) {
 
 bool StaticResource::loadStaticResourceFile() {
 	Resource *res = _vm->resource();
-	printf("KYRA: loadStaticResourceFile - looking for '%s'\n", staticDataFilename().c_str());
 
 	if (res->isInCacheList(staticDataFilename()))
 		return true;
 
-	printf("KYRA: not cached, listing files...\n");
 	Common::ArchiveMemberList kyraDatFiles;
 	res->listFiles(staticDataFilename(), kyraDatFiles);
-	printf("KYRA: found %d matches\n", (int)kyraDatFiles.size());
 
 	bool foundWorkingKyraDat = false;
 	for (Common::ArchiveMemberList::iterator i = kyraDatFiles.begin(); i != kyraDatFiles.end(); ++i) {
-		printf("KYRA: opening KYRA.DAT stream...\n");
 		Common::SeekableReadStream *file = (*i)->createReadStream();
-		printf("KYRA: checkKyraDat...\n");
 		if (!checkKyraDat(file)) {
 			printf("KYRA: checkKyraDat FAILED\n");
 			delete file;
 			continue;
 		}
-		printf("KYRA: checkKyraDat OK\n");
 
 		delete file; file = 0;
 
-		printf("KYRA: loadPakFile...\n");
 		if (!res->loadPakFile(staticDataFilename(), *i))
 			continue;
 
-		printf("KYRA: tryKyraDatLoad...\n");
 		if (tryKyraDatLoad()) {
 			foundWorkingKyraDat = true;
-			printf("KYRA: KYRA.DAT loaded OK\n");
 			break;
 		}
 
@@ -187,7 +178,6 @@ bool StaticResource::tryKyraDatLoad() {
 	}
 
 	const uint32 version = index->readUint32BE();
-	printf("KYRA: tryKyraDatLoad - INDEX found, version=%u expected=%u\n", version, RESFILE_VERSION);
 
 	if (version != RESFILE_VERSION) {
 		// Accept older versions (85+) for Kyrandia 1 compatibility
@@ -220,8 +210,6 @@ bool StaticResource::tryKyraDatLoad() {
 	bool found = false;
 	for (uint32 i = 0; i < includedGames; ++i) {
 		uint16 entry = index->readUint16BE();
-		if (i < 5 || entry == gameDef)
-			printf("KYRA:   [%d] 0x%04X %s\n", i, entry, entry == gameDef ? "<- MATCH" : "");
 		if (entry == gameDef) {
 			found = true;
 			break;

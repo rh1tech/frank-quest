@@ -154,6 +154,7 @@ public:
 	void refreshScripts();
 	void flushTracks();
 	int getSoundStatus(int sound) const;
+	bool usesResource(const byte *ptr) const;	// FRANK
 	int32 getCurMusicPosInMs();
 	int32 getCurVoiceLipSyncWidth();
 	int32 getCurVoiceLipSyncHeight();

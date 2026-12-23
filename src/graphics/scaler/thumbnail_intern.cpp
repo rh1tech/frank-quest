@@ -181,7 +181,9 @@ static bool grabScreen565(Graphics::Surface *surf) {
 
 	Graphics::PixelFormat screenFormat = g_system->getScreenFormat();
 
-	surf->create(screen->getWidth(), screen->getHeight(), Graphics::PixelFormat(2, 5, 6, 5, 0, 11, 5, 0, 0));
+	// FRANK: of a 640x480 one every second pixel: the whole takes 600 KB
+	const uint step = screen->getWidth() > 320 ? 2 : 1;
+	surf->create(screen->getWidth() / step, screen->getHeight() / step, Graphics::PixelFormat(2, 5, 6, 5, 0, 11, 5, 0, 0));
 
 	byte *palette = 0;
 	if (screenFormat.bytesPerPixel == 1) {
@@ -190,17 +192,17 @@ static bool grabScreen565(Graphics::Surface *surf) {
 		g_system->getPaletteManager()->grabPalette(palette, 0, 256);
 	}
 
-	for (uint y = 0; y < screen->getHeight(); ++y) {
-		for (uint x = 0; x < screen->getWidth(); ++x) {
+	for (uint y = 0; y < surf->getHeight(); ++y) {
+		for (uint x = 0; x < surf->getWidth(); ++x) {
 			byte r = 0, g = 0, b = 0;
 
 			if (screenFormat.bytesPerPixel == 1) {
-				uint8 pixel = *(uint8 *)screen->getBasePtr(x, y);
+				uint8 pixel = *(uint8 *)screen->getBasePtr(x * step, y * step);
 				r = palette[pixel * 3 + 0];
 				g = palette[pixel * 3 + 1];
 				b = palette[pixel * 3 + 2];
 			} else if (screenFormat.bytesPerPixel == 2) {
-				uint16 col = READ_UINT16(screen->getBasePtr(x, y));
+				uint16 col = READ_UINT16(screen->getBasePtr(x * step, y * step));
 				screenFormat.colorToRGB(col, r, g, b);
 			}
 

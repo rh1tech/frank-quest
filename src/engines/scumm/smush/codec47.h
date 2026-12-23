@@ -41,7 +41,10 @@ private:
 	int32 _offset1, _offset2;
 	byte *_tableBig;
 	byte *_tableSmall;
-	int16 _table[256];
+	int16 *_table;	// FRANK: with the band, in SRAM
+	byte *_band;	// 8 rows: a frame is made in it, band by band
+	const byte *_frame;
+	bool _tableOwn;
 	int32 _frameSize;
 	int _width, _height;
 
@@ -55,7 +58,9 @@ private:
 public:
 	Codec47Decoder(int width, int height);
 	~Codec47Decoder();
+	// dst NULL: the frame stays in the decoder (frame()), until the next one
 	bool decode(byte *dst, const byte *src);
+	const byte *frame() const { return _frame; }
 };
 
 } // End of namespace Scumm

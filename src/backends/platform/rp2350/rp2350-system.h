@@ -14,6 +14,7 @@
 #ifndef BACKENDS_PLATFORM_RP2350_SYSTEM_H
 #define BACKENDS_PLATFORM_RP2350_SYSTEM_H
 
+#include "common/rect.h"
 #include "common/events.h"
 #include "common/system.h"
 #include "graphics/palette.h"
@@ -128,6 +129,20 @@ protected:
 		bool full;
 	} _buf[2];
 	bool _fpsShown;
+	// a 640x480 game (_big): the changed span of each of its rows, copied into
+	// the one frame on screen
+	bool _big;
+	int16 _spanX0[480], _spanX1[480];
+	int _bigY0, _bigY1;
+	Common::Rect _bigCursor;
+	void markSpan(int x0, int y0, int x1, int y1);
+	void composeBig();
+public:
+	bool showFrame(const byte *px, int pitch, int w, int h);
+private:
+	bool _frameShown;	// the output is ahead of _screen
+	void setBig(bool on);
+	void showFps(uint8 *fb, int stride);
 	void markRows(int y0, int y1);
 	void markFull();
 };

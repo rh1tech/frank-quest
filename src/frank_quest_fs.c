@@ -357,10 +357,11 @@ bool cabal_dir_read(CabalDir *dir, CabalDirEntry *entry) {
     if (!dir || !dir->valid || !entry) return false;
 
     FILINFO fno;
-    FRESULT res = LOCKED(f_readdir(&dir->dir, &fno));
-    if (res != FR_OK || fno.fname[0] == 0) {
-        return false;
-    }
+    do {
+        if (LOCKED(f_readdir(&dir->dir, &fno)) != FR_OK || fno.fname[0] == 0) return false;
+        /* a Mac's "._NAME" beside every file it copied, and its .DS_Store:
+         * an engine that loads every *.PAK there is would take them */
+    } while ((fno.fname[0] == '.' && fno.fname[1] == '_') || !strcmp(fno.fname, ".DS_Store"));
 
     strncpy(entry->name, fno.fname, sizeof(entry->name) - 1);
     entry->name[sizeof(entry->name) - 1] = '\0';

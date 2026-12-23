@@ -7,8 +7,12 @@
  *
  * newlib's allocator entry points (_malloc_r & co) on three dlmalloc
  * mspaces (frank-sdk's dlmalloc):
- *   SRAM     after .bss: what was allocated before the PSRAM came up, the
- *            drivers' small blocks, and fq_sram_malloc();
+ *   SRAM     after .bss: what was allocated before the PSRAM came up, and
+ *            the drivers' small blocks;
+ *   block    the SRAM behind the game's two frame buffers (fq_block):
+ *            fq_sram_malloc(), the running game's screen and mutexes. The
+ *            menus' screen lies over it: over a paused game it waits in the
+ *            PSRAM (fq_block_out), in the launcher it is empty;
  *   persist  the top FQ_PERSIST_KB of the PSRAM: the launcher's and the
  *            drivers' large blocks, everything allocated outside a game;
  *   game     the rest of the PSRAM: every allocation while a game runs
@@ -47,7 +51,7 @@ extern uint8_t __HeapLimit[];  /* end of the RAM region */
 extern uint8_t __psram_heap_start__[];
 
 #ifndef FQ_PERSIST_KB
-#define FQ_PERSIST_KB 512
+#define FQ_PERSIST_KB 1408   /* the menus: two 640x480 layers, the block aside, pictures */
 #endif
 /* blocks up to this size go to SRAM outside a game */
 #define SRAM_SMALL 1024
@@ -58,7 +62,10 @@ typedef struct {
     size_t used, peak;
 } space_t;
 
-static space_t sram, persist, game;
+static space_t sram, block, persist, game;
+uint8_t fq_block[FQ_BLOCK_BYTES] __attribute__((aligned(8)));
+static uint8_t *aside;              /* PSRAM, kept once taken */
+static volatile bool block_is_out;  /* the menus have it */
 static volatile bool in_game;
 
 #define HEAP_LOCK spin_lock_instance(PICO_SPINLOCK_ID_OS1)
@@ -95,6 +102,7 @@ static space_t *space_of(const void *p) {
     if (in_space(&game, p)) return &game;
     if (in_space(&persist, p)) return &persist;
     if (in_space(&sram, p)) return &sram;
+    if (in_space(&block, p)) return &block;
     return NULL;
 }
 
@@ -114,9 +122,29 @@ static void *any_alloc(size_t n, size_t align) {
 
 static void any_free(void *p) {
     space_t *s = space_of(p);
-    if (!s) return;
+    if (!s || (s == &block && block_is_out)) return;
     s->used -= mspace_usable_size(p);
     mspace_free(s->msp, p);
+}
+
+/* A game that keeps what it could load again (SCUMM's resources) lets go of
+ * it here when its memory is full; core 0 only */
+static void (*low_fn)(void *);
+static void *low_ctx;
+void fq_heap_on_low(void (*fn)(void *), void *ctx) {
+    low_fn = fn;
+    low_ctx = ctx;
+}
+
+static bool make_room(void) {
+    static bool busy;
+    if (!low_fn || busy || get_core_num() != 0) return false;
+    busy = true;
+    const size_t before = game.used;
+    low_fn(low_ctx);
+    busy = false;
+    printf("heap: full, the game let go of %u KB\n", (unsigned)((before - game.used) / 1024));
+    return game.used < before;
 }
 
 /* ---- newlib's allocator entry points ---- */
@@ -125,6 +153,11 @@ void *_malloc_r(struct _reent *r, size_t n) {
     lock();
     void *p = any_alloc(n, 8);
     unlock();
+    if (!p && make_room()) {
+        lock();
+        p = any_alloc(n, 8);
+        unlock();
+    }
     if (!p) {
         r->_errno = ENOMEM;
         watchdog_hw->scratch[2] = (uint32_t)n;
@@ -213,19 +246,59 @@ void fq_heap_session(bool game_running) {
     unlock();
 }
 
+/* the block's heap, empty: with the game's session (rp2350-system's screen
+ * and mutexes are gone with the OSystem) */
+static void block_make(void) {
+    space_make(&block, (uintptr_t)fq_block + 2 * FQ_W * FQ_H, (uintptr_t)fq_block + FQ_BLOCK_BYTES);
+}
+
+static bool block_big;
+void fq_heap_big(bool on) {
+    lock();
+    block_big = on;
+    block.msp = NULL;
+    block.used = 0;
+    unlock();
+}
+
+bool fq_block_out(void) {
+    if (block_is_out) return true;
+    if (!aside) aside = fq_persist_malloc(FQ_BLOCK_BYTES);
+    if (!aside) return false;
+    lock();
+    memcpy(aside, fq_block, FQ_BLOCK_BYTES);
+    block_is_out = true;
+    unlock();
+    return true;
+}
+
+void fq_block_in(void) {
+    if (!block_is_out) return;
+    lock();
+    memcpy(fq_block, aside, FQ_BLOCK_BYTES);
+    block_is_out = false;
+    unlock();
+}
+
 void fq_heap_game_reset(void) {
     lock();
     in_game = false;
     const size_t peak = game.peak;
     space_make(&game, game.base, game.top);
     game.peak = peak;
+    block.msp = NULL;   /* made at its next use: the menus draw there until then */
     unlock();
 }
 
 void *fq_sram_malloc(size_t n) {
     lock();
     if (!sram.msp) sram_init();
-    void *p = space_alloc(&sram, n, 8);
+    void *p = NULL;
+    if (in_game && !block_is_out && !block_big) {
+        if (!block.msp) block_make();
+        p = space_alloc(&block, n, 8);
+    }
+    if (!p) p = space_alloc(&sram, n, 8);
     unlock();
     return p;
 }
@@ -264,18 +337,23 @@ void frank_heap_add_psram(size_t bytes) {
 }
 
 void frank_heap_report(void) {
-    printf("heap: SRAM %u/%u KB (peak %u), persist %u/%u KB (peak %u), game %u/%u KB (peak %u)%s\n",
+    printf("heap: SRAM %u/%u KB (peak %u), block %u KB (peak %u), persist %u/%u KB (peak %u), game %u/%u KB (peak %u)%s\n",
            (unsigned)(sram.used / 1024), (unsigned)((sram.top - sram.base) / 1024), (unsigned)(sram.peak / 1024),
+           (unsigned)(block.used / 1024), (unsigned)(block.peak / 1024),
            (unsigned)(persist.used / 1024), (unsigned)((persist.top - persist.base) / 1024),
            (unsigned)(persist.peak / 1024), (unsigned)(game.used / 1024),
            (unsigned)((game.top - game.base) / 1024), (unsigned)(game.peak / 1024), in_game ? " (in a game)" : "");
 }
 
-/* the engines' out-of-memory reports (kyra, scumm/smush) */
-void psram_print_status(void) { frank_heap_report(); }
-void frank_quest_heap_walk(void) { frank_heap_report(); }
 
-void *frank_sram_malloc(size_t n) { return fq_sram_malloc(n); }
+/* the drivers' (PWM's buffer, VGA's lines): never the block */
+void *frank_sram_malloc(size_t n) {
+    lock();
+    if (!sram.msp) sram_init();
+    void *p = space_alloc(&sram, n, 8);
+    unlock();
+    return p;
+}
 
 void *frank_psram_malloc(size_t n) { return fq_persist_malloc(n); }
 

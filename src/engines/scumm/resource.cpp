@@ -40,6 +40,8 @@
 #include "scumm/util.h"
 #include "scumm/verbs.h"
 
+extern "C" void fq_heap_on_low(void (*fn)(void *), void *ctx);	// src/platform/fq_heap.c
+
 namespace Scumm {
 
 enum {
@@ -885,10 +887,42 @@ ResourceManager::ResourceManager(ScummEngine *vm) : _vm(vm) {
 }
 
 ResourceManager::~ResourceManager() {
+	fq_heap_on_low(nullptr, nullptr);
 	freeResources();
 }
 
+// FRANK: The Curse of Monkey Island loads and locks every sound effect of a
+// room (1.8 MB of them on the ship). Any that is not playing can be read again
+// when it is: the longest unused go first, until that many bytes are free.
+void ResourceManager::expireIdleSounds(uint32 size) {
+#ifdef ENABLE_SCUMM_7_8
+	if (_vm->_game.version < 7 || !_vm->_imuseDigital || _types[rtSound]._mode == kDynamicResTypeMode)
+		return;
+	for (uint32 freed = 0; freed < size;) {
+		int best = -1, bestCounter = -1;
+		for (ResId i = 0; i < _types[rtSound].size(); i++) {
+			const Resource &r = _types[rtSound][i];
+			if (r._address && !r.isOffHeap() && (int)r.getResourceCounter() > bestCounter && !_vm->_imuseDigital->usesResource(r._address)) {
+				best = i;
+				bestCounter = r.getResourceCounter();
+			}
+		}
+		if (best < 0)
+			break;
+		freed += _types[rtSound][best]._size;
+		nukeResource(rtSound, best);
+	}
+#endif
+}
+
+static void lowMemory(void *ctx) {
+	ResourceManager *res = static_cast<ResourceManager *>(ctx);
+	res->expireAll();
+	res->expireIdleSounds(512 * 1024);
+}
+
 void ResourceManager::setHeapThreshold(int min, int max) {
+	fq_heap_on_low(lowMemory, this);
 	assert(0 < max);
 	assert(min <= max);
 	_maxHeapThreshold = max;
@@ -1087,6 +1121,14 @@ void ResourceManager::expireResources(uint32 size) {
 	increaseResourceCounters();
 
 	debugC(DEBUG_RESOURCE, "Expired resources, mem %d -> %d", oldAllocatedSize, _allocatedSize);
+}
+
+void ResourceManager::expireAll() {
+	const uint32 lo = _minHeapThreshold, hi = _maxHeapThreshold;
+	_minHeapThreshold = _maxHeapThreshold = 0;
+	expireResources(1);
+	_minHeapThreshold = lo;
+	_maxHeapThreshold = hi;
 }
 
 void ResourceManager::freeResources() {

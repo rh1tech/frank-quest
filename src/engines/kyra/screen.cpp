@@ -2351,7 +2351,7 @@ void Screen::convertAmigaGfx(uint8 *data, int w, int h, int depth, bool wsa, int
 	// because the "data" pointer is both source and destination pointer.
 	// The buffer has enough space to fit the AMIGA MSC files, which are
 	// the biggest graphics files found in the AMIGA version.
-	static uint8 temp[40320];
+	static uint8 temp[40320] __attribute__((section(".psram_bss")));   // the Amiga pictures only
 	assert(imageSize <= sizeof(temp));
 
 	// WSA files store their graphics data in a little different format, than

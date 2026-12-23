@@ -16,9 +16,9 @@
  *   - the mixer runs on core 1 (fq_sound.c), so the mutexes work across
  *     the cores (fq_lock.c);
  *   - events come from fq_input (keyboards, mice, pads, the console) with
- *     HID usages turned into ScummVM key codes; F12 opens the settings
- *     window (src/ui/fui_menu.cpp) and F11 the game list over the paused
- *     game (Esc goes back to it); Ctrl+Alt+Del leaves for the list.
+ *     HID usages turned into ScummVM key codes; F12 opens the menu over
+ *     the paused game (src/ui/quest_ui.cpp) and F11 the game list (Esc goes
+ *     back to the game); Ctrl+Alt+Del leaves for the list.
  */
 
 #include "backends/platform/rp2350/rp2350-system.h"
@@ -32,12 +32,13 @@
 #include "common/config-manager.h"
 #include "engines/engine.h"
 
-extern "C" int fq_game_list_in_game(void);   // frank_quest_main.cpp
 
+extern "C" bool fq_perf_log;
+bool fq_perf_log;   // "~C perf log~"
 extern "C" {
 #include "font6x8.h"
 #include "fq_platform.h"
-#include "fui.h"
+#include "quest_ui.h"
 #include "frank/platform.h"
 #include "pico/mutex.h"
 #include "pico/stdlib.h"
@@ -89,8 +90,10 @@ extern "C" void fq_osys_redraw(void) {
 OSystem_RP2350::OSystem_RP2350()
 	: _screenWidth(320), _screenHeight(200), _shakeOffset(0), _overlayVisible(false),
 	  _cursorPaletteEnabled(false), _dirty(true), _mouseX(160), _mouseY(100), _mouseVisible(false),
-	  _mixer(nullptr), _quitRequested(false), _toLauncher(false), _fpsT0(0), _fpsFrames(0), _fps(0), _fpsShown(false) {
+	  _mixer(nullptr), _quitRequested(false), _toLauncher(false), _fpsT0(0), _fpsFrames(0), _fps(0), _fpsShown(false), _big(false), _frameShown(false), _bigY0(480), _bigY1(0) {
 	memset(_buf, 0, sizeof(_buf));
+	memset(_spanX0, 0, sizeof(_spanX0));
+	memset(_spanX1, 0, sizeof(_spanX1));
 	_buf[0].full = _buf[1].full = true;
 	memset(&_cursor, 0, sizeof(_cursor));
 	memset(_palette, 0, sizeof(_palette));
@@ -104,6 +107,7 @@ OSystem_RP2350::~OSystem_RP2350() {
 	delete _mixer;
 	_mixer = nullptr;
 	_screen.reset();
+	setBig(false);
 
 	// Subsystems that lock through our virtual mutex methods go while our
 	// vtable is still active (~OSystem would reach the pure virtuals).
@@ -149,6 +153,19 @@ int OSystem_RP2350::getDefaultGraphicsMode() const { return 1; }
 bool OSystem_RP2350::setGraphicsMode(int mode) { return true; }
 int OSystem_RP2350::getGraphicsMode() const { return 1; }
 
+// 640x480 games: the frame on screen takes the whole of fq_block (the two
+// 320x240 buffers, and the block's heap with the game's screen), the game's
+// screen is in PSRAM
+void OSystem_RP2350::setBig(bool on) {
+	if (on == _big) return;
+	if (on) fq_heap_big(true);
+	if (!fq_video_big(on)) printf("OSystem: no 640x480 on this output\n");
+	memset(fq_block, 0, 2 * FQ_W * FQ_H);
+	if (on) memset(fq_block, 0, FQ_UI_W * FQ_UI_H);
+	else fq_heap_big(false);
+	_big = on;
+}
+
 void OSystem_RP2350::initSize(uint width, uint height, const Graphics::PixelFormat *format) {
 	printf("OSystem: initSize(%u, %u)\n", width, height);
 	_screenWidth = width;
@@ -156,7 +173,8 @@ void OSystem_RP2350::initSize(uint width, uint height, const Graphics::PixelForm
 	// the screen in SRAM where it fits: the engines' copies into it and the
 	// compose out of it run many times faster than in PSRAM
 	_screen.reset();
-	byte *px = FQ_SCREEN_IN_SRAM ? (byte *)fq_sram_malloc(width * height + SCREEN_GUARD) : nullptr;
+	setBig(width > FQ_W || height > FQ_H);
+	byte *px = FQ_SCREEN_IN_SRAM && !_big ? (byte *)fq_sram_malloc(width * height + SCREEN_GUARD) : nullptr;
 	if (!px) px = (byte *)malloc(width * height + SCREEN_GUARD);
 	if (px) {
 		memset(px, 0, width * height);
@@ -165,6 +183,12 @@ void OSystem_RP2350::initSize(uint width, uint height, const Graphics::PixelForm
 	_screen.reset(width, height, width, px, Graphics::PixelFormat::createFormatCLUT8(), FreeDeleter());
 	printf("OSystem: screen %ux%u in %s\n", width, height, (uintptr_t)px >= 0x20000000u ? "SRAM" : "PSRAM");
 	fq_input_set_bounds(width, height);
+	// the pointer in the middle, as a DOS mouse driver has it: at 0,0 Sierra's
+	// games open their icon bar and wait in it (Space Quest IV's start)
+	_mouseX = width / 2;
+	_mouseY = height / 2;
+	fq_input_center();
+	if (!_big) fq_video_game_rows((FQ_H - (int)height) / 2, (int)height);
 	markFull();
 }
 
@@ -197,6 +221,10 @@ void OSystem_RP2350::copyRectToScreen(const void *buf, int pitch, int x, int y, 
 	if (x + w > _screenWidth) w = _screenWidth - x;
 	if (y + h > _screenHeight) h = _screenHeight - y;
 	if (w <= 0 || h <= 0) return;
+	if (_frameShown) {
+		_frameShown = false;
+		if (w < _screenWidth || h < _screenHeight) memcpy(_screen.getPixels(), fq_block, FQ_UI_W * FQ_UI_H);
+	}
 	const byte *src = (const byte *)buf;
 	byte *dst = (byte *)_screen.getBasePtr(x, y);
 	for (int row = 0; row < h; row++) {
@@ -204,10 +232,13 @@ void OSystem_RP2350::copyRectToScreen(const void *buf, int pitch, int x, int y, 
 		src += pitch;
 		dst += _screen.getPitch();
 	}
-	markRows(y, y + h);
+	if (_big) markSpan(x, y, x + w, y + h);
+	else markRows(y, y + h);
 }
 
 Graphics::Surface *OSystem_RP2350::lockScreen() {
+	if (_frameShown && _screen.getPixels()) memcpy(_screen.getPixels(), fq_block, FQ_UI_W * FQ_UI_H);
+	_frameShown = false;
 	markRows(0, _screenHeight);
 	return &_screen;
 }
@@ -233,19 +264,44 @@ static uint8 nearest(const byte *pal, int r, int g, int b) {
 	return (uint8)best;
 }
 
-static void fps_text(uint8 *fb, const char *s, uint8 fg, uint8 bg) {
-	const int n = (int)strlen(s), x0 = FQ_W - n * 6 - 2;
-	for (int y = 0; y < 10; y++) memset(fb + y * FQ_W + x0 - 1, bg, n * 6 + 3);
+static void fps_text(uint8 *fb, int stride, const char *s, uint8 fg, uint8 bg) {
+	const int n = (int)strlen(s), x0 = stride - n * 6 - 2;
+	for (int y = 0; y < 10; y++) memset(fb + y * stride + x0 - 1, bg, n * 6 + 3);
 	for (int i = 0; i < n; i++) {
 		const unsigned c = (unsigned char)s[i];
 		const uint8_t *g = font6x8[(c >= 32 && c < 127 ? c : '?') - 32];
 		for (int r = 0; r < 8; r++)
 			for (int k = 0; k < 6; k++)
-				if (g[r] & (0x80 >> k)) fb[(r + 1) * FQ_W + x0 + i * 6 + k] = fg;
+				if (g[r] & (0x80 >> k)) fb[(r + 1) * stride + x0 + i * 6 + k] = fg;
 	}
 }
 
+void OSystem_RP2350::markSpan(int x0, int y0, int x1, int y1) {
+	if (x0 < 0) x0 = 0;
+	if (y0 < 0) y0 = 0;
+	if (x1 > _screenWidth) x1 = _screenWidth;
+	if (y1 > _screenHeight) y1 = _screenHeight;
+	if (y1 > 480) y1 = 480;
+	if (x0 >= x1 || y0 >= y1) return;
+	for (int y = y0; y < y1; y++) {
+		if (_spanX0[y] >= _spanX1[y]) {
+			_spanX0[y] = x0;
+			_spanX1[y] = x1;
+		} else {
+			if (x0 < _spanX0[y]) _spanX0[y] = x0;
+			if (x1 > _spanX1[y]) _spanX1[y] = x1;
+		}
+	}
+	if (y0 < _bigY0) _bigY0 = y0;
+	if (y1 > _bigY1) _bigY1 = y1;
+	_dirty = true;
+}
+
 void OSystem_RP2350::markRows(int y0, int y1) {
+	if (_big) {
+		markSpan(0, y0, _screenWidth, y1);
+		return;
+	}
 	for (int i = 0; i < 2; i++) {
 		BufState &b = _buf[i];
 		if (b.y0 >= b.y1) {
@@ -268,8 +324,100 @@ void OSystem_RP2350::markFull() {
  * was last composed (and the rows its old cursor covered), the cursor, the
  * frame counter; then the flip, with the palette. A buffer that needs
  * everything gets the borders too. */
+void OSystem_RP2350::showFps(uint8 *fb, int stride) {
+	static uint8 fg, bg;
+	static uint32 palHash = 0xFFFFFFFF;
+	uint32 hsh = 0;
+	for (int i = 0; i < 768; i += 7) hsh = hsh * 31 + _palette[i];
+	if (hsh != palHash) {
+		palHash = hsh;
+		fg = nearest(_palette, 255, 255, 255);
+		bg = nearest(_palette, 0, 0, 0);
+	}
+	char s[24];
+	snprintf(s, sizeof(s), "%u FPS i%u s%u", (unsigned)_fps, (unsigned)s_idlePct, (unsigned)fq_sound_busy_pct());
+	fps_text(fb, stride, s, fg, bg);
+}
+
+/* A 640x480 game: the changed spans (and what the old cursor covered) into
+ * the frame on screen, ahead of the beam or behind it, then the cursor */
+void OSystem_RP2350::composeBig() {
+	const int W = FQ_UI_W, H = FQ_UI_H;
+	const int w = _screenWidth > W ? W : _screenWidth, h = _screenHeight > H ? H : _screenHeight;
+	const int x0 = (W - w) / 2, y0 = (H - h) / 2;
+	if (_buf[0].full) {
+		_buf[0].full = _buf[1].full = false;
+		for (int y = 0; y < H; y++)
+			if (y < y0 || y >= y0 + h) memset(fq_block + y * W, 0, W);
+		markSpan(0, 0, w, h);
+	}
+	if (!_bigCursor.isEmpty()) markSpan(_bigCursor.left, _bigCursor.top, _bigCursor.right, _bigCursor.bottom);
+	_bigCursor = Common::Rect();
+	if (_fpsShown && !fq_cfg.show_fps) markSpan(0, 0, w, 10);
+	if (_mouseVisible && _cursor.w > 0 && _cursor.h > 0) {
+		const int cx = _mouseX - _cursor.hotX, cy = _mouseY - _cursor.hotY;
+		_bigCursor = Common::Rect(cx, cy, cx + _cursor.w, cy + _cursor.h);
+		_bigCursor.clip(Common::Rect(0, 0, w, h));
+		if (_bigCursor.isEmpty()) _bigCursor = Common::Rect();
+	}
+	int r0 = _bigY0, r1 = _bigY1;
+	if (!_bigCursor.isEmpty()) {
+		if (_bigCursor.top < r0) r0 = _bigCursor.top;
+		if (_bigCursor.bottom > r1) r1 = _bigCursor.bottom;
+	}
+	fq_video_set_palette(_palette);
+	fq_video_big_palette();
+	if (r0 < r1) {
+		const uint32_t tw = time_us_32();
+		fq_video_big_wait(y0 + r0, y0 + r1);
+		s_idleUs += time_us_32() - tw;
+	}
+	const uint8 key = (uint8)_cursor.keycolor;
+	for (int y = r0; y < r1; y++) {
+		uint8 *d = fq_block + (y0 + y) * W + x0;
+		if (_spanX0[y] < _spanX1[y]) {
+			memcpy(d + _spanX0[y], _screen.getBasePtr(_spanX0[y], y), _spanX1[y] - _spanX0[y]);
+			_spanX0[y] = _spanX1[y] = 0;
+		}
+		if (y >= _bigCursor.top && y < _bigCursor.bottom) {   // with its row: no flicker
+			const uint8 *c = s_cursorData + (y - (_mouseY - _cursor.hotY)) * _cursor.w - (_mouseX - _cursor.hotX);
+			for (int x = _bigCursor.left; x < _bigCursor.right; x++)
+				if (c[x] != key) d[x] = c[x];
+		}
+	}
+	_bigY0 = H;
+	_bigY1 = 0;
+	_fpsShown = fq_cfg.show_fps != 0;
+	if (_fpsShown) showFps(fq_block, W);
+}
+
+/* A video's frame, without a copy in _screen. The first thing drawn after it
+ * takes the output's picture back into _screen. */
+bool OSystem_RP2350::showFrame(const byte *px, int pitch, int w, int h) {
+	if (!_big || w != FQ_UI_W || h != FQ_UI_H || _screenWidth != w || _screenHeight != h || _mouseVisible) return false;
+	fq_video_set_palette(_palette);
+	fq_video_big_palette();
+	const uint32_t tw = time_us_32();
+	fq_video_big_wait(0, h);
+	s_idleUs += time_us_32() - tw;
+	if (pitch == FQ_UI_W) memcpy(fq_block, px, FQ_UI_W * FQ_UI_H);
+	else for (int y = 0; y < h; y++) memcpy(fq_block + y * FQ_UI_W, px + y * pitch, w);
+	_fpsShown = fq_cfg.show_fps != 0;
+	if (_fpsShown) showFps(fq_block, FQ_UI_W);
+	_frameShown = true;
+	_bigCursor = Common::Rect();
+	_fpsFrames++;
+	return true;
+}
+
 void OSystem_RP2350::compose() {
-	uint8 *fb = fq_video_back();   // waits for a flip still pending
+	if (_big) {
+		composeBig();
+		return;
+	}
+	const uint32 tw = time_us_32();
+	uint8 *fb = fq_video_back();   // waits for a flip still pending: idle time too
+	s_idleUs += time_us_32() - tw;
 	BufState &bs = _buf[fb < fq_video_front() ? 0 : 1];   // fq_video.c's buffers, by address
 	const int w = _screenWidth > FQ_W ? FQ_W : _screenWidth;
 	const int h = _screenHeight > FQ_H ? FQ_H : _screenHeight;
@@ -345,18 +493,7 @@ void OSystem_RP2350::compose() {
 	}
 	_fpsShown = fq_cfg.show_fps != 0;
 	if (fq_cfg.show_fps) {
-		static uint8 fg, bg;
-		static uint32 palHash = 0xFFFFFFFF;
-		uint32 hsh = 0;
-		for (int i = 0; i < 768; i += 7) hsh = hsh * 31 + _palette[i];
-		if (hsh != palHash) {
-			palHash = hsh;
-			fg = nearest(_palette, 255, 255, 255);
-			bg = nearest(_palette, 0, 0, 0);
-		}
-		char s[24];
-		snprintf(s, sizeof(s), "%u FPS i%u s%u", (unsigned)_fps, (unsigned)s_idlePct, (unsigned)fq_sound_busy_pct());
-		fps_text(fb, s, fg, bg);
+		showFps(fb, FQ_W);
 	}
 	fq_video_set_palette(_palette);
 	fq_video_flip();
@@ -385,6 +522,7 @@ void OSystem_RP2350::updateScreen() {
 		s_idlePct = (uint32)(s_idleUs / ((now - _fpsT0) * 10));
 		s_idleUs = 0;
 		_fpsT0 = now;
+		if (fq_perf_log) printf("PERF %u fps idle %u mix %u\n", (unsigned)_fps, (unsigned)s_idlePct, (unsigned)fq_sound_busy_pct());
 		if (fq_cfg.show_fps && changed) _dirty = true;
 	}
 	if (!_dirty) return;
@@ -393,7 +531,15 @@ void OSystem_RP2350::updateScreen() {
 	compose();
 }
 
+bool fq_osys_show_frame(const byte *px, int pitch, int w, int h) {
+	return static_cast<OSystem_RP2350 *>(g_system)->showFrame(px, pitch, w, h);
+}
+
 void OSystem_RP2350::redraw() {
+	if (_frameShown && _screen.getPixels()) {	// the menus gave the output's picture back
+		_frameShown = false;
+		memcpy(_screen.getPixels(), fq_block, FQ_UI_W * FQ_UI_H);
+	}
 	markFull();
 	compose();
 	_dirty = false;
@@ -542,6 +688,11 @@ static Common::KeyCode hid_keycode(uint8 hid, uint16 ascii) {
 }
 
 bool OSystem_RP2350::pollEvent(Common::Event &event) {
+	if (!_toLauncher && quest_ui_play_asked()) {
+		_toLauncher = true;
+		event.type = Common::EVENT_QUIT;
+		return true;
+	}
 	runTimers();
 	static uint8 swallowUp;   // F11/F12's own key-up
 	fq_event_t ev;
@@ -565,26 +716,12 @@ bool OSystem_RP2350::pollEvent(Common::Event &event) {
 				event.type = Common::EVENT_QUIT;
 				return true;
 			}
-			if (down && ev.hid == FUI_K_F11) {
-				// the list over the paused game: Esc goes back to it, another
-				// game quits this one for that
+			if (down && (ev.hid == 0x44 || ev.hid == 0x45)) {
+				// F12: the menu over the paused game; F11: straight to the
+				// list. Another game chosen there quits this one for it.
 				swallowUp = ev.hid;
-				if (g_engine) g_engine->pauseEngine(true);
-				const int next = fq_game_list_in_game();
-				if (g_engine) g_engine->pauseEngine(false);
-				if (next >= 0) {
+				if (quest_ui_over_game(ev.hid == 0x44)) {
 					printf("OSystem: to another game\n");
-					_toLauncher = true;
-					event.type = Common::EVENT_QUIT;
-					return true;
-				}
-				fq_input_flush();
-				redraw();
-				continue;
-			}
-			if (down && ev.hid == FUI_K_F12) {
-				swallowUp = ev.hid;
-				if (fui_settings(true) == FUI_MENU_LAUNCHER) {
 					_toLauncher = true;
 					event.type = Common::EVENT_QUIT;
 					return true;
@@ -630,7 +767,7 @@ bool OSystem_RP2350::pollEvent(Common::Event &event) {
  * 1's video interrupt to come late and the HDMI chain to break. */
 
 OSystem::MutexRef OSystem_RP2350::createMutex() {
-	fq_rlock_t *m = (fq_rlock_t *)fq_sram_malloc(sizeof(fq_rlock_t));
+	fq_rlock_t *m = (fq_rlock_t *)frank_sram_malloc(sizeof(fq_rlock_t));   // not the block's: a 640x480 game takes it
 	if (!m) m = (fq_rlock_t *)malloc(sizeof(fq_rlock_t));
 	if (m) fq_rlock_init(m);
 	return reinterpret_cast<MutexRef>(m);

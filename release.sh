@@ -11,11 +11,10 @@
 #
 # Usage: ./release.sh [VERSION]   VERSION "A.BB" (default: version.txt, as it is)
 # Output: releases/<board>_frank-quest_<output>_<MHz>_A_BB.uf2 for
-#   HDMI:      M1 M2 NA NB FZ FN Z0 PC AF OL (not TW: frank-sdk marks the
-#              UKTailwind unstable, it does not run 504 MHz)
-#   VGA:       M1 M2 PC (HSTX where the board has it), M2 on PIO (vgapio)
-#   composite: M2
-#   each at 504 MHz; the HDMI image is plain DVI while the sound is not on HDMI
+#   HDMI:      M1 M2 NA NB FZ FN Z0 OP AF OL PB
+#   VGA:       M1 M2 OP PB (HSTX where the board has it), M2 on PIO (vgapio)
+#   composite: M2; PB on its one pin (cvbs)
+#   each at 504 MHz (cvbs 501); the HDMI image is plain DVI while the sound is not on HDMI
 # No game data is included: each game goes to its own folder under /quest
 # on the SD card (README.md).
 #
@@ -29,12 +28,14 @@ fi
 read -r MAJOR MINOR < version.txt
 VER=$(printf "%d_%02d" "$MAJOR" "$MINOR")
 VARIANTS=(
-    "M1" "M2" "NA" "NB" "FZ" "FN" "Z0" "PC" "AF" "OL"
+    "M1" "M2" "NA" "NB" "FZ" "FN" "Z0" "OP" "AF" "OL" "PB"
     "M1 -DFRANK_VIDEO_OUT=vga"
     "M2 -DFRANK_VIDEO_OUT=vga"
-    "PC -DFRANK_VIDEO_OUT=vga"
+    "OP -DFRANK_VIDEO_OUT=vga"
+    "PB -DFRANK_VIDEO_OUT=vga"
     "M2 -DFRANK_VIDEO_OUT=vga -DFRANK_VGA_BACKEND=pio"
     "M2 -DFRANK_VIDEO_OUT=composite"
+    "PB -DFRANK_VIDEO_OUT=cvbs"
 )
 mkdir -p releases
 rm -f releases/*_frank-quest_*_"$VER".uf2

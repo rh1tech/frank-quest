@@ -1100,11 +1100,11 @@ Debugger::Debugger(Logic *logic, Mouse *mouse, Screen *screen, SkyCompact *skyCo
 Debugger::~Debugger() {} // we need this here for __SYMBIAN32__
 
 void Debugger::preEnter() {
-	::GUI::Debugger::preEnter();
+	// (no preEnter in this build)
 }
 
 void Debugger::postEnter() {
-	::GUI::Debugger::postEnter();
+	// (no postEnter in this build)
 	_mouse->resetCursor();
 }
 
