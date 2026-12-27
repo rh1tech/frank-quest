@@ -49,7 +49,7 @@ struct CabalDir {
 };
 
 // Pool of file handles (avoid malloc for small allocations)
-#define MAX_OPEN_FILES 8
+#define MAX_OPEN_FILES 16
 static struct CabalFile g_files[MAX_OPEN_FILES];
 
 #define MAX_OPEN_DIRS 4

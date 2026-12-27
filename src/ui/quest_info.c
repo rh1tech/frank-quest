@@ -115,6 +115,8 @@ static const struct { const char *keys, *year, *studio, *desc; } info[] = {
      "John Hacker, a British estate agent, comes to Transylvania and loses his girl to a vampire."},
     {" dreamweb ", "1994", "Creative Reality",
      "Ryan dreams that seven people have to die to save the world. Dark, and for adults."},
+    {" petka petka1 ", "1998", "S.K.I.F.",
+     "Petka and Vasily Ivanovich, heroes of a thousand jokes, look for a stolen banner and save the Galaxy."},
     {" ween ", "1992", "Coktel Vision",
      "Ween has to put three grains of sand into the Revuss of Time before the moon hides the sun."},
     {" lit lit1 lit2 ", "1993", "Coktel Vision",

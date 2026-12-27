@@ -171,7 +171,7 @@ void bv_draw_detail(const bv_t *v, int dx) {
     if (!e || e->kind != BV_ROM) return;
     /* its picture, 1:1 */
     if (v->art) {
-        gfx_shadow(ax, ay + 6, v->art->w, v->art->h, 4, 14, 11, RAMP_SHADOW);
+        if (ui_hal_shadow()) gfx_shadow(ax, ay + 6, v->art->w, v->art->h, 4, 14, 11, RAMP_SHADOW);
         gfx_blit(ax, ay, v->art->px, v->art->w, v->art->h, v->art->w, ART_BASE, 1, 4, -1);
         if (v->art_note) {
             const int cx = ax + BV_ART_W / 2, ny = ay + BV_ART_H - 14;

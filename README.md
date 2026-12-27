@@ -33,8 +33,28 @@ Derived from [Cabal](https://github.com/project-cabal/cabal), a community-mainta
 | GOB     | Coktel Vision games (Gobliiins, Gobliins 2, Goblins 3, Bargon Attack, Lost in Time, Ween, ...) |
 | KYRA    | Westwood Studios Kyrandia 1 (Legend of Kyrandia) and Hand of Fate |
 | SKY, QUEEN, LURE, DRAS, DREAM | The games their makers gave away: Beneath a Steel Sky, Flight of the Amazon Queen, Lure of the Temptress, Drascula, DreamWeb. ScummVM's site has them. Not on M1 and OP (4 MB of flash) |
+| PETKA   | Red Comrades Save the Galaxy (Петька и Василий Иванович спасают Галактику), converted on a computer first: [below](#red-comrades). Not on M1 and OP |
 
 > The Curse of Monkey Island runs in its own 640x480, videos included. Sierra's SCI2 and later games (King's Quest VII, Gabriel Knight, Space Quest 6, the full Quest for Glory IV and Police Quest IV) are not built.
+
+### Red Comrades
+
+The PC game is 16-bit colour and reads whole animations into memory, so its data is converted
+once on a computer: 8 bits with a palette per scene, smaller animations, ADPCM sound, videos
+at 12 frames per second. The source is the Russian release on three CDs (archives, images or
+folders):
+
+```bash
+brew install ffmpeg sevenzip unshield
+tools/petka/convert.sh petka1 CD1.rar CD2.rar CD3.rar
+```
+
+Copy the folder it makes (about 570 MB) to the card as `/quest/petka1`. The original files are
+not played. Every room has been opened on an M2; the game has not been played through on one yet.
+`tools/petka/host/play.py petka1 WORK_DIR` lets the engine play itself on a computer: it goes to every room,
+clicks on all it finds and reports what hangs, crashes or is drawn wrong.
+`tools/petka/host/m33/board.py petka1 WORK_DIR` then does the same on an emulated Cortex-M33 (QEMU)
+with the board's heap, stack and file system, and estimates the frame times.
 
 ## Hardware platform
 
@@ -350,7 +370,7 @@ Selected non-Cabal third-party components carry their own headers:
 | Component                            | Path                          | License |
 |--------------------------------------|-------------------------------|---------|
 | frank-sdk (board support, drivers)   | `frank-sdk/`                  | MIT, third-party parts under their own (see its LICENSE) |
-| Inter (the menus' text)              | `fonts/Inter*.ttf`, `src/ui/fonts/` | SIL OFL 1.1 ([fonts/OFL.txt](fonts/OFL.txt)) |
+| Inter (the menus' text, Red Comrades' subtitles) | `fonts/Inter*.ttf`, `src/ui/fonts/`, `src/engines/petka/font_data.h` | SIL OFL 1.1 ([fonts/OFL.txt](fonts/OFL.txt)) |
 | Risque (the logo)                    | `fonts/Risque-Regular.ttf`, `src/ui/fonts/logo_masks.h` | SIL OFL 1.1 ([fonts/OFL-Risque.txt](fonts/OFL-Risque.txt)) |
 | 6x8 font (frank-msx)                 | `src/ui/font6x8.c`            | GPL-3.0-or-later |
 
@@ -359,7 +379,7 @@ Selected non-Cabal third-party components carry their own headers:
 | Project | Author(s) | License | Used for |
 |---------|-----------|---------|----------|
 | [Cabal](https://github.com/project-cabal/cabal) | Project Cabal contributors | GPL-2.0-or-later | Engine code (AGI, SCI, SCUMM, GOB, KYRA, SKY, QUEEN, LURE, DRASCULA, DREAMWEB) and ScummVM common runtime |
-| [ScummVM](https://www.scummvm.org/) | The ScummVM team | GPL-2.0-or-later | Upstream of Cabal: adventure-game engines, common runtime, GUI; the engines' data tables (`dists/engine-data`, from 1.9.0) |
+| [ScummVM](https://www.scummvm.org/) | The ScummVM team | GPL-2.0-or-later | Upstream of Cabal: adventure-game engines, common runtime, GUI; the engines' data tables (`dists/engine-data`, from 1.9.0); the PETKA engine (from 2.5.1) |
 | [frank-sdk](https://github.com/rh1tech/frank-sdk) | Mikhail Matveev and its sources | MIT | Boards, clocks, PSRAM, video, sound, SD card, USB, PS/2, recovery |
 | [Raspberry Pi Pico SDK](https://github.com/raspberrypi/pico-sdk) | Raspberry Pi Foundation | BSD-3-Clause | HAL, HSTX, PIO, DMA, multicore |
 | [TinyUSB](https://github.com/hathach/tinyusb) | Ha Thach | MIT | USB host (in frank-sdk) |

@@ -41,6 +41,9 @@ endif()
 if(NOT DEFINED FRANK_USB_HOST AND FRANK_BOARD MATCHES "^(M1|M2|OP|PB|NA|NB|OL|Z0)$")
     if(FRANK_CONSOLE STREQUAL "usb")
         set(FRANK_USB_HOST none CACHE STRING "USB host: native, pio or none")
+    elseif(FRANK_BOARD STREQUAL "Z0")
+        # both its USB-C sockets: the native one and the one marked PIO-USB
+        set(FRANK_USB_HOST both CACHE STRING "USB host: native, pio, both or none")
     else()
         set(FRANK_USB_HOST native CACHE STRING "USB host: native, pio or none")
     endif()
@@ -203,6 +206,7 @@ add_executable(frank-quest
     ${LURE_ENGINE_SOURCES}
     ${DRASCULA_ENGINE_SOURCES}
     ${DREAMWEB_ENGINE_SOURCES}
+    ${PETKA_ENGINE_SOURCES}
     ${BACKEND_SOURCES}
 )
 
@@ -256,6 +260,7 @@ target_compile_definitions(frank-quest PRIVATE
     $<$<BOOL:${FQ_FREEWARE}>:ENABLE_LURE=1>
     $<$<BOOL:${FQ_FREEWARE}>:ENABLE_DRASCULA=1>
     $<$<BOOL:${FQ_FREEWARE}>:ENABLE_DREAMWEB=1>
+    $<$<BOOL:${FQ_FREEWARE}>:ENABLE_PETKA=1>
 
     CABAL_LOW_MEMORY=1
     PICO_ON_DEVICE=1
@@ -287,7 +292,7 @@ endif()
 # of it) in PSRAM
 set(_fq_data "")
 set(_fq_bss "")
-foreach(_e sky queen lure drascula dreamweb)
+foreach(_e sky queen lure drascula dreamweb petka)
     string(APPEND _fq_data "        */engines/${_e}/*.o(.data .data.*)\n")
     string(APPEND _fq_bss "        */engines/${_e}/*.o(.bss .bss.* COMMON)\n")
 endforeach()

@@ -221,6 +221,7 @@ const char *frank_quest_engine_tag(QuestEngine e) {
 	case QuestEngine::Lure: return "LURE";
 	case QuestEngine::Drascula: return "DRAS";
 	case QuestEngine::DreamWeb: return "DREAM";
+	case QuestEngine::Petka: return "PETKA";
 	}
 	return "?";
 }

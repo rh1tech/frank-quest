@@ -126,6 +126,7 @@ uint32_t ui_hal_ms(void) { return ms; }
 uint32_t ui_hal_buttons(void) { return held_now; }
 bool ui_hal_kbd_hints(void) { return getenv("KBD") != NULL; }
 bool ui_hal_text_crisp(void) { return getenv("CVBS") != NULL; }
+bool ui_hal_shadow(void) { return !ui_hal_text_crisp(); }
 void ui_hal_audio(const int16_t *s, int n) { (void)s, (void)n; }
 int ui_hal_char(void) { return 0; }
 int ui_hal_key_pressed(void) { return 0; }

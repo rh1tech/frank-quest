@@ -719,3 +719,38 @@ set(DREAMWEB_ENGINE_SOURCES
     src/engines/dreamweb/vgafades.cpp
     src/engines/dreamweb/vgagrafx.cpp
 )
+
+# Red Comrades Save the Galaxy, from data tools/petka has converted, and the
+# decoders for its videos
+set(PETKA_ENGINE_SOURCES
+    src/engines/petka/big_dialogue.cpp
+    src/engines/petka/detection.cpp
+    src/engines/petka/file_mgr.cpp
+    src/engines/petka/flc.cpp
+    src/engines/petka/font.cpp
+    src/engines/petka/ini.cpp
+    src/engines/petka/interfaces/dialog_interface.cpp
+    src/engines/petka/interfaces/interface.cpp
+    src/engines/petka/interfaces/main.cpp
+    src/engines/petka/interfaces/map.cpp
+    src/engines/petka/interfaces/panel.cpp
+    src/engines/petka/interfaces/save_load.cpp
+    src/engines/petka/interfaces/sequence.cpp
+    src/engines/petka/interfaces/startup.cpp
+    src/engines/petka/objects/heroes.cpp
+    src/engines/petka/objects/object.cpp
+    src/engines/petka/objects/object_bg.cpp
+    src/engines/petka/objects/object_case.cpp
+    src/engines/petka/objects/object_cursor.cpp
+    src/engines/petka/objects/object_star.cpp
+    src/engines/petka/objects/text.cpp
+    src/engines/petka/petka.cpp
+    src/engines/petka/q_manager.cpp
+    src/engines/petka/q_system.cpp
+    src/engines/petka/saveload.cpp
+    src/engines/petka/sound.cpp
+    src/engines/petka/video.cpp
+    src/engines/petka/walk.cpp
+    src/video/avi_decoder.cpp
+    src/image/codecs/msvideo1.cpp
+)

@@ -39,6 +39,7 @@
 
 // Video Codecs
 #include "image/codecs/codec.h"
+#include "image/codecs/msvideo1.h"
 
 namespace Video {
 
@@ -891,7 +892,21 @@ bool AVIDecoder::AVIVideoTrack::rewind() {
 }
 
 Image::Codec *AVIDecoder::AVIVideoTrack::createCodec() {
+#ifdef CABAL_LOW_MEMORY
+	// FRANK Quest: the converted videos' codec only. The factory would take
+	// every other one into the flash.
+	switch (_bmInfo.compression) {
+	case MKTAG('C', 'R', 'A', 'M'):
+	case MKTAG('m', 's', 'v', 'c'):
+	case MKTAG('W', 'H', 'A', 'M'):
+		return new Image::MSVideo1Decoder(_bmInfo.width, _bmInfo.height, _bmInfo.bitCount);
+	default:
+		warning("AVI: not a codec of this build");
+		return 0;
+	}
+#else
 	return Image::createBitmapCodec(_bmInfo.compression, _bmInfo.width, _bmInfo.height, _bmInfo.bitCount, _extraData);
+#endif
 }
 
 void AVIDecoder::AVIVideoTrack::forceTrackEnd() {

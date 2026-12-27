@@ -983,7 +983,7 @@ struct Known {
     uint8_t engine;   // QuestEngine; 0: nothing found (gameid: filesMark())
 };
 #ifdef FQ_FREEWARE
-static const int kEnginesBuilt = 10;
+static const int kEnginesBuilt = 11;
 #else
 static const int kEnginesBuilt = 5;   // a card from a larger board: looked at again
 #endif
@@ -1036,7 +1036,8 @@ static uint8_t engineOf(const char *name) {
         {"SCUMM", QuestEngine::Scumm}, {"SCI", QuestEngine::Sci}, {"Kyra", QuestEngine::Kyra},
         {"Gob", QuestEngine::Gob}, {"AGI", QuestEngine::Agi},
         {"Steel Sky", QuestEngine::Sky}, {"Amazon Queen", QuestEngine::Queen}, {"Lure", QuestEngine::Lure},
-        {"Drascula", QuestEngine::Drascula}, {"Dream", QuestEngine::DreamWeb}};
+        {"Drascula", QuestEngine::Drascula}, {"Dream", QuestEngine::DreamWeb},
+        {"Petka", QuestEngine::Petka}};
     for (const auto &x : t)
         if (strstr(name, x.part)) return (uint8_t)x.e;
     return 0;

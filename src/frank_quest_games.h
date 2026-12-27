@@ -28,6 +28,7 @@ enum class QuestEngine : uint8_t {
 	Lure  = 8,
 	Drascula = 9,
 	DreamWeb = 10,
+	Petka = 11,
 };
 
 // One entry in the detector table / selector list. `dirPath` is an

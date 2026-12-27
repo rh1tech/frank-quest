@@ -81,6 +81,14 @@ bool ui_hal_text_crisp(void) {
     return !strcmp(frank_video_backend(), "composite") || !strcmp(frank_video_backend(), "cvbs");
 }
 
+bool ui_hal_shadow(void) {
+#if FRANK_VIDEO_OUT_VGA
+    return false;
+#else
+    return !ui_hal_text_crisp();
+#endif
+}
+
 bool ui_hal_kbd_hints(void) {
     if (last_dev) return last_dev == 2;
     return frank_input_keyboard() != FRANK_KBD_NONE;
